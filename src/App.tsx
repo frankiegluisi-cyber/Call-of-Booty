@@ -64,6 +64,8 @@ export default function App() {
         onTriggerJump={() => engineRef.current?.triggerJump()}
         onTriggerReload={() => engineRef.current?.triggerReload()}
         onTriggerInteract={() => engineRef.current?.triggerInteract()}
+        onThrowGrenade={() => engineRef.current?.triggerThrowGrenade()}
+        onPlaceClaymore={() => engineRef.current?.triggerPlaceClaymore()}
       />
     </main>
   );

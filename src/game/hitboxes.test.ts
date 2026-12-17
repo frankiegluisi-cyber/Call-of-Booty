@@ -5,10 +5,14 @@ import {
   createHitResult,
   HITBOX_SPEC,
   HitboxTarget,
+  raycastArenaObstacles,
+  raycastArmoryDoors,
   raycastRombies,
+  raycastRombiesPiercing,
   raySphereIntersect,
   rayVerticalCapsuleIntersect,
 } from './hitboxes';
+import { createInitialArmoryDoors, damageArmoryDoor } from './armory';
 import { CrosshairAdsController, DEFAULT_ADS_PROFILE } from './crosshairAds';
 
 test('raySphereIntersect hits front surface and misses away-pointing or out-of-range rays', () => {
@@ -26,11 +30,9 @@ test('rayVerticalCapsuleIntersect hits cylindrical torso and spherical endcaps',
   const torsoT = rayVerticalCapsuleIntersect(0, 0.85, 6, 0, 0, -1, 0, 0.34, 1.32, 0, 0.34, 40);
   assert.ok(Math.abs(torsoT - 5.66) < 1e-6);
 
-  // Hit upper hemisphere cap slightly above bodyTopY
   const capT = rayVerticalCapsuleIntersect(0, 1.5, 6, 0, 0, -1, 0, 0.34, 1.32, 0, 0.34, 40);
   assert.ok(capT > 5.66 && capT < 6.0);
 
-  // Miss cleanly to the side
   const missT = rayVerticalCapsuleIntersect(0.5, 0.85, 6, 0, 0, -1, 0, 0.34, 1.32, 0, 0.34, 40);
   assert.equal(missT, -1);
 });
@@ -47,11 +49,10 @@ test('raycastRombies distinguishes headshots, body hits, closest targets, and ig
 
   const hitHead = raycastRombies(origin, dir, targets, targets.length, 50, out);
   assert.equal(hitHead, true);
-  assert.equal(out.targetId, 2); // Closer active target, skipping inactive id 0
+  assert.equal(out.targetId, 2);
   assert.equal(out.zone, 'head');
   assert.equal(out.damageMultiplier, HITBOX_SPEC.headshotMultiplier);
 
-  // Aim at torso height
   origin.y = 0.9;
   const hitBody = raycastRombies(origin, dir, targets, targets.length, 50, out);
   assert.equal(hitBody, true);
@@ -59,7 +60,6 @@ test('raycastRombies distinguishes headshots, body hits, closest targets, and ig
   assert.equal(out.zone, 'body');
   assert.equal(out.damageMultiplier, HITBOX_SPEC.bodyMultiplier);
 
-  // Occluded by wall at maxDist = 4.0
   const occluded = raycastRombies(origin, dir, targets, targets.length, 4.0, out);
   assert.equal(occluded, false);
   assert.equal(out.hit, false);
@@ -69,7 +69,6 @@ test('raycastRombies favors headshot on grazing chin/neck rays and scales quarte
   const targets: HitboxTarget[] = [{ id: 7, active: true, x: 0, y: 0, z: -8, scale: 1.22 }];
   const out = createHitResult();
 
-  // Grazing ray near scaled neck/chin height (bodyTop ~ 1.61 + 0.34*1.22, head ~ 2.01)
   const origin = new THREE.Vector3(0, 1.88, 0);
   const dir = new THREE.Vector3(0, 0, -1);
   const hit = raycastRombies(origin, dir, targets, targets.length, 40, out);
@@ -101,7 +100,6 @@ test('CrosshairAdsController smoothly blends FOV, viewmodel pose, and scales ADS
   assert.ok(Math.abs(vm.position.x) < 0.03);
   assert.ok(ctrl.getMouseSensitivity(1.0) < 0.55);
 
-  // Sprinting overrides ADS smoothly
   for (let i = 0; i < 30; i++) {
     ctrl.update(0.016, cam, vm, 1, true);
   }
@@ -111,4 +109,132 @@ test('CrosshairAdsController smoothly blends FOV, viewmodel pose, and scales ADS
   ctrl.reset(cam);
   assert.equal(ctrl.getAdsAlpha(), 0);
   assert.equal(cam.fov, DEFAULT_ADS_PROFILE.hipFov);
+});
+
+test('raycastRombiesPiercing returns up to maxHits targets sorted closest to farthest', () => {
+  const targets: HitboxTarget[] = [
+    { id: 10, active: true, x: 0, y: 0, z: -18, scale: 1 },
+    { id: 11, active: true, x: 0, y: 0, z: -6, scale: 1 },
+    { id: 12, active: true, x: 0, y: 0, z: -12, scale: 1 },
+    { id: 13, active: true, x: 0, y: 0, z: -24, scale: 1 },
+  ];
+  const results = [createHitResult(), createHitResult(), createHitResult()];
+  const origin = new THREE.Vector3(0, HITBOX_SPEC.headOffsetY, 0);
+  const dir = new THREE.Vector3(0, 0, -1);
+
+  const count = raycastRombiesPiercing(origin, dir, targets, targets.length, 60, 3, results);
+  assert.equal(count, 3);
+  assert.equal(results[0].targetId, 11);
+  assert.equal(results[1].targetId, 12);
+  assert.equal(results[2].targetId, 10);
+});
+
+test('Expanded Armory firing windows allow eye-level bullets cleanly while sill, lintel, and solid walls block shots', () => {
+  // 1. Inside Armory firing South through SE window (x in [2.3, 5.6], y in [1.15, 2.35])
+  const seEye = raycastArenaObstacles(
+    new THREE.Vector3(3.95, 1.65, 0),
+    new THREE.Vector3(0, 0, 1),
+    15,
+    true
+  );
+  assert.ok(seEye > 10, `Expected unobstructed shot through SE window, got dist=${seEye}`);
+
+  // 2. Inside Armory firing North through NW window (x in [-5.2, -2.2], y in [1.15, 2.35])
+  const nwEye = raycastArenaObstacles(
+    new THREE.Vector3(-3.7, 1.65, 0),
+    new THREE.Vector3(0, 0, -1),
+    15,
+    true
+  );
+  assert.ok(nwEye > 10, `Expected unobstructed shot through NW window, got dist=${nwEye}`);
+
+  // 3. Outside Armory firing East through West window (wall x=-8.0..-7.55, cutout z in [1.6, 4.2])
+  const westEye = raycastArenaObstacles(
+    new THREE.Vector3(-10, 1.65, 2.9),
+    new THREE.Vector3(1, 0, 0),
+    10,
+    true
+  );
+  assert.equal(westEye, 10, `Expected unobstructed shot through West window into Armory, got dist=${westEye}`);
+
+  // 4. Lower sill (y = 0.65) and upper lintel (y = 2.85) MUST block bullets at South wall z = 5.05
+  const seSill = raycastArenaObstacles(
+    new THREE.Vector3(3.95, 0.65, 0),
+    new THREE.Vector3(0, 0, 1),
+    15,
+    true
+  );
+  assert.ok(Math.abs(seSill - 5.05) < 0.05, `Expected sill block at 5.05m, got ${seSill}`);
+
+  const seLintel = raycastArenaObstacles(
+    new THREE.Vector3(3.95, 2.85, 0),
+    new THREE.Vector3(0, 0, 1),
+    15,
+    true
+  );
+  assert.ok(Math.abs(seLintel - 5.05) < 0.05, `Expected lintel block at 5.05m, got ${seLintel}`);
+
+  // 5. Solid East wall segment (z = -3.5) blocks eye-level shots at x = 7.55
+  const eastSolid = raycastArenaObstacles(
+    new THREE.Vector3(0, 1.65, -3.5),
+    new THREE.Vector3(1, 0, 0),
+    20,
+    true
+  );
+  assert.ok(Math.abs(eastSolid - 7.55) < 0.05, `Expected East solid wall block at 7.55m, got ${eastSolid}`);
+});
+
+test('raycastArmoryDoors lets bullets pass through closed firing viewport (y: 1.05..1.65m) while blocking slabs and stiles', () => {
+  const doors = createInitialArmoryDoors();
+  const dirSouth = new THREE.Vector3(0, 0, 1);
+  const dirEast = new THREE.Vector3(1, 0, 0);
+
+  // Shooting straight through closed South door firing viewport (y = 1.35, x = 0) passes freely
+  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 1.35, 0), dirSouth, 20, doors), 20);
+
+  // Shooting through closed East door firing viewport (y = 1.35, z = -0.5) passes freely
+  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 1.35, -0.5), dirEast, 20, doors), 20);
+
+  // Lower door slab (y = 0.65), upper door slab (y = 2.1), overhead lintel (y = 3.2), and side stile (x = 0.85, y = 1.35) block shots
+  const lowHit = raycastArmoryDoors(new THREE.Vector3(0, 0.65, 0), dirSouth, 20, doors);
+  assert.ok(lowHit > 5.0 && lowHit < 5.2, `Expected South door lower slab hit near 5.05, got ${lowHit}`);
+
+  const highHit = raycastArmoryDoors(new THREE.Vector3(0, 2.1, 0), dirSouth, 20, doors);
+  assert.ok(highHit > 5.0 && highHit < 5.2, `Expected South door upper slab hit near 5.05, got ${highHit}`);
+
+  const stileHit = raycastArmoryDoors(new THREE.Vector3(0.85, 1.35, 0), dirSouth, 20, doors);
+  assert.ok(stileHit > 5.0 && stileHit < 5.2, `Expected South door stile hit near 5.05, got ${stileHit}`);
+
+  const eastLowHit = raycastArmoryDoors(new THREE.Vector3(0, 0.65, -0.5), dirEast, 20, doors);
+  assert.ok(eastLowHit > 7.5 && eastLowHit < 7.65, `Expected East door lower slab hit near 7.55, got ${eastLowHit}`);
+
+  // Purchasing South door open lets even low shots pass straight through
+  doors[0].purchasedOpen = true;
+  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 0.65, 0), dirSouth, 20, doors), 20);
+
+  // Breaking East door also lets low shots pass straight through
+  for (let i = 0; i < 30; i++) damageArmoryDoor(doors[1], 1);
+  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 0.65, -0.5), dirEast, 20, doors), 20);
+});
+
+test('CrosshairAdsController applies shotgun FOV punch and decays smoothly back to hip FOV', () => {
+  const ctrl = new CrosshairAdsController(DEFAULT_ADS_PROFILE, {
+    top: null,
+    bottom: null,
+    left: null,
+    right: null,
+    pip: null,
+    hitmarker: null,
+  });
+  const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 100);
+  const vm = new THREE.Group();
+
+  ctrl.onWeaponFire(1.2, 3.4);
+  ctrl.update(0.016, cam, vm, 0, false);
+  assert.ok(cam.fov > DEFAULT_ADS_PROFILE.hipFov + 1.5);
+
+  for (let i = 0; i < 40; i++) {
+    ctrl.update(0.016, cam, vm, 0, false);
+  }
+  assert.ok(Math.abs(cam.fov - DEFAULT_ADS_PROFILE.hipFov) < 0.15);
 });

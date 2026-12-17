@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { CONFIG, RombieArchetype } from './config';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ARENA_OBSTACLES, CONFIG, RombieArchetype } from './config';
 import { AssetFactory, RombieRig } from './assets';
 import { HitboxTarget } from './hitboxes';
+import type { ArmoryDoorState } from './armory';
 
 export type RombieAttackState = 'chase' | 'windup' | 'lunge' | 'recover';
 
@@ -30,9 +32,14 @@ export interface RombieEntity {
   attackStateTimer: number;
   attackHitApplied: boolean;
   targetBarricadeIndex: number;
+  targetDoorIndex: number;
   dyingTimer: number;
   isDying: boolean;
   flankSign: number;
+  staggerTimer: number;
+  staggerPitch: number;
+  staggerRoll: number;
+  headPopped: boolean;
 }
 
 interface TracerSlot {
@@ -62,6 +69,52 @@ interface SparkSlot {
   scale: number;
 }
 
+interface GrenadeSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  fuse: number;
+  mesh: THREE.Mesh;
+}
+
+interface ClaymoreSlot {
+  active: boolean;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  armTimer: number;
+  mesh: THREE.Mesh;
+}
+
+interface LavaProjectileSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  sparkTimer: number;
+  mesh: THREE.Mesh;
+}
+
+interface LavaPoolSlot {
+  active: boolean;
+  x: number;
+  z: number;
+  life: number;
+  damageTimer: number;
+  emberTimer: number;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+}
+
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -72,6 +125,75 @@ const _shadowQuat = new THREE.Quaternion().setFromAxisAngle(_shadowXAxis, -Math.
 const _dir = new THREE.Vector3();
 const _color = new THREE.Color();
 
+function colorizeGeo(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo.clone();
+  const pos = nonIdx.getAttribute('position');
+  const colors = new Float32Array(pos.count * 3);
+  const c = new THREE.Color(hex);
+  for (let i = 0; i < pos.count; i++) {
+    const i3 = i * 3;
+    colors[i3] = c.r;
+    colors[i3 + 1] = c.g;
+    colors[i3 + 2] = c.b;
+  }
+  nonIdx.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return nonIdx;
+}
+
+function pointBlockedByArena(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  doors: readonly ArmoryDoorState[],
+  pierUnlocked: boolean
+): boolean {
+  const bounds = x > 17.5 && pierUnlocked ? CONFIG.PIER_BOUNDS : CONFIG.COURTYARD_BOUNDS;
+  if (x - radius < bounds.minX || x + radius > bounds.maxX || z - radius < bounds.minZ || z + radius > bounds.maxZ) {
+    return true;
+  }
+  const ab = CONFIG.ARMORY_BOUNDS;
+  if (
+    y >= ab.height &&
+    y <= ab.height + 0.35 &&
+    x >= ab.minX - 0.3 &&
+    x <= ab.maxX + 0.3 &&
+    z >= ab.minZ - 0.3 &&
+    z <= ab.maxZ + 0.3
+  ) {
+    return true;
+  }
+  for (let i = 0; i < doors.length; i++) {
+    const d = doors[i];
+    if (d.purchasedOpen || d.broken || d.isOpen) continue;
+    if (
+      x + radius >= d.minX &&
+      x - radius <= d.maxX &&
+      z + radius >= d.minZ &&
+      z - radius <= d.maxZ &&
+      (y < 1.05 || y > 1.65)
+    ) {
+      return true;
+    }
+  }
+  for (let i = 0; i < ARENA_OBSTACLES.length; i++) {
+    const obs = ARENA_OBSTACLES[i];
+    if (obs.blocksUntilPierUnlocked && pierUnlocked) continue;
+    if (obs.requiresPierUnlocked && !pierUnlocked) continue;
+    if (y > obs.height) continue;
+    if (x + radius < obs.minX || x - radius > obs.maxX || z + radius < obs.minZ || z - radius > obs.maxZ) {
+      continue;
+    }
+    const win = obs.windowCutout;
+    if (win && y > win.sillY && y < win.lintelY) {
+      if (win.axis === 'x' && x > win.minSpan && x < win.maxSpan) continue;
+      if (win.axis === 'z' && z > win.minSpan && z < win.maxSpan) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export class ObjectPools {
   public readonly rombies: RombieEntity[] = [];
   public readonly hitboxTargets: HitboxTarget[] = [];
@@ -81,13 +203,25 @@ export class ObjectPools {
 
   private readonly tracers: TracerSlot[] = [];
   private readonly sparks: SparkSlot[] = [];
+  private readonly grenades: GrenadeSlot[] = [];
+  private readonly claymores: ClaymoreSlot[] = [];
+  private readonly lavaProjectiles: LavaProjectileSlot[] = [];
+  private readonly lavaPools: LavaPoolSlot[] = [];
   private tracerCursor = 0;
   private sparkCursor = 0;
+  private shadowsWereActive = false;
 
   private readonly tracerGeo: THREE.BoxGeometry;
   private readonly tracerMat: THREE.MeshBasicMaterial;
   private readonly sparkGeo: THREE.BoxGeometry;
   private readonly sparkMat: THREE.MeshBasicMaterial;
+  private readonly grenadeGeo: THREE.BufferGeometry;
+  private readonly grenadeMat: THREE.MeshLambertMaterial;
+  private readonly claymoreGeo: THREE.BufferGeometry;
+  private readonly claymoreMat: THREE.MeshLambertMaterial;
+  private readonly lavaProjGeo: THREE.IcosahedronGeometry;
+  private readonly lavaProjMat: THREE.MeshBasicMaterial;
+  private readonly lavaPoolGeo: THREE.CircleGeometry;
 
   constructor(scene: THREE.Scene, assets: AssetFactory) {
     // 1. Pre-allocate 45 Rombies (15 each archetype cycled across slots so any archetype can spawn without runtime allocation)
@@ -135,9 +269,14 @@ export class ObjectPools {
         attackStateTimer: 0,
         attackHitApplied: false,
         targetBarricadeIndex: -1,
+        targetDoorIndex: -1,
         dyingTimer: 0,
         isDying: false,
         flankSign: i % 2 === 0 ? 1 : -1,
+        staggerTimer: 0,
+        staggerPitch: 0,
+        staggerRoll: 0,
+        headPopped: false,
       });
     }
 
@@ -214,6 +353,116 @@ export class ObjectPools {
       this.shadowInstanced.setMatrixAt(i, _mat4);
     }
     this.shadowInstanced.instanceMatrix.needsUpdate = true;
+
+    // 5. Pre-allocate 4 Frag Grenades
+    const orbRaw = new THREE.OctahedronGeometry(0.11, 1);
+    const fuseRaw = new THREE.BoxGeometry(0.05, 0.06, 0.05);
+    fuseRaw.translate(0, 0.12, 0);
+    const orbCol = colorizeGeo(orbRaw, 0x4b6e35);
+    const fuseCol = colorizeGeo(fuseRaw, 0xd4a442);
+    orbRaw.dispose();
+    fuseRaw.dispose();
+    this.grenadeGeo = mergeGeometries([orbCol, fuseCol], false);
+    orbCol.dispose();
+    fuseCol.dispose();
+    this.grenadeMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      flatShading: true,
+    });
+    for (let i = 0; i < CONFIG.MAX_GRENADES; i++) {
+      const mesh = new THREE.Mesh(this.grenadeGeo, this.grenadeMat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.grenades.push({
+        active: false,
+        x: 0,
+        y: -10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        fuse: 0,
+        mesh,
+      });
+    }
+
+    // 6. Pre-allocate 4 Claymores
+    const clayBodyRaw = new THREE.BoxGeometry(0.32, 0.22, 0.1);
+    const clayStripRaw = new THREE.BoxGeometry(0.28, 0.045, 0.03);
+    clayStripRaw.translate(0, 0.05, 0.055);
+    const clayBodyCol = colorizeGeo(clayBodyRaw, 0x3b5e3a);
+    const clayStripCol = colorizeGeo(clayStripRaw, 0xef4444);
+    clayBodyRaw.dispose();
+    clayStripRaw.dispose();
+    this.claymoreGeo = mergeGeometries([clayBodyCol, clayStripCol], false);
+    clayBodyCol.dispose();
+    clayStripCol.dispose();
+    this.claymoreMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      flatShading: true,
+    });
+    for (let i = 0; i < CONFIG.MAX_CLAYMORES; i++) {
+      const mesh = new THREE.Mesh(this.claymoreGeo, this.claymoreMat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.claymores.push({
+        active: false,
+        x: 0,
+        z: 0,
+        dirX: 0,
+        dirZ: 1,
+        armTimer: 0,
+        mesh,
+      });
+    }
+
+    // 7. Pre-allocate 4 Lava Mortar Projectiles
+    this.lavaProjGeo = new THREE.IcosahedronGeometry(0.16, 0);
+    this.lavaProjMat = new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.LAVA_ORANGE });
+    for (let i = 0; i < CONFIG.MAX_LAVA_PROJECTILES; i++) {
+      const mesh = new THREE.Mesh(this.lavaProjGeo, this.lavaProjMat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.lavaProjectiles.push({
+        active: false,
+        x: 0,
+        y: -10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        sparkTimer: 0,
+        mesh,
+      });
+    }
+
+    // 8. Pre-allocate 6 Damaging Lava Pools
+    this.lavaPoolGeo = new THREE.CircleGeometry(CONFIG.LAVA_POOL_RADIUS, 12);
+    for (let i = 0; i < CONFIG.MAX_LAVA_POOLS; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: CONFIG.COLORS.LAVA_ORANGE,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.lavaPoolGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.lavaPools.push({
+        active: false,
+        x: 0,
+        z: 0,
+        life: 0,
+        damageTimer: 0,
+        emberTimer: 0,
+        mesh,
+        mat,
+      });
+    }
   }
 
   public spawnRombie(
@@ -261,8 +510,13 @@ export class ObjectPools {
     chosen.attackStateTimer = 0;
     chosen.attackHitApplied = false;
     chosen.targetBarricadeIndex = -1;
+    chosen.targetDoorIndex = -1;
     chosen.attackCooldown = 0;
     chosen.hitFlashTimer = 0;
+    chosen.staggerTimer = 0;
+    chosen.staggerPitch = 0;
+    chosen.staggerRoll = 0;
+    chosen.headPopped = false;
     chosen.maxHp = Math.round(baseHp * hpMult);
     chosen.hp = chosen.maxHp;
     chosen.speed = speed;
@@ -278,6 +532,7 @@ export class ObjectPools {
     chosen.rig.flashMaterial.emissive.setHex(0x000000);
     chosen.rig.root.position.set(x, 0, z);
     chosen.rig.bodyPivot.rotation.set(0, 0, 0);
+    chosen.rig.headGroup.visible = true;
     chosen.rig.root.visible = true;
 
     const hb = this.hitboxTargets[chosen.index];
@@ -288,14 +543,20 @@ export class ObjectPools {
 
     this.updateShadowInstance(chosen.index);
     this.shadowInstanced.instanceMatrix.needsUpdate = true;
+    this.shadowsWereActive = true;
     return chosen;
   }
 
-  public markRombieDying(entity: RombieEntity): void {
+  public markRombieDying(entity: RombieEntity, popHead = false): void {
     entity.isDying = true;
     entity.dyingTimer = 0;
     entity.attackState = 'chase';
     entity.targetBarricadeIndex = -1;
+    entity.targetDoorIndex = -1;
+    if (popHead) {
+      entity.headPopped = true;
+      entity.rig.headGroup.visible = false;
+    }
     this.hitboxTargets[entity.index].active = false;
   }
 
@@ -332,10 +593,20 @@ export class ObjectPools {
   }
 
   public syncAllShadows(): void {
+    let dirty = false;
     for (let i = 0; i < this.rombies.length; i++) {
-      this.updateShadowInstance(i);
+      if (this.rombies[i].active) {
+        this.updateShadowInstance(i);
+        dirty = true;
+      }
     }
-    this.shadowInstanced.instanceMatrix.needsUpdate = true;
+    if (dirty) {
+      this.shadowInstanced.instanceMatrix.needsUpdate = true;
+      this.shadowsWereActive = true;
+    } else if (this.shadowsWereActive) {
+      this.shadowsWereActive = false;
+      this.shadowInstanced.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public getActiveLivingCount(): number {
@@ -410,6 +681,285 @@ export class ObjectPools {
     }
   }
 
+  public spawnGrenade(x: number, y: number, z: number, vx: number, vy: number, vz: number): boolean {
+    for (let i = 0; i < this.grenades.length; i++) {
+      const g = this.grenades[i];
+      if (!g.active) {
+        g.active = true;
+        g.x = x;
+        g.y = y;
+        g.z = z;
+        g.vx = vx;
+        g.vy = vy;
+        g.vz = vz;
+        g.fuse = CONFIG.GRENADE_FUSE_TIME;
+        g.mesh.position.set(x, y, z);
+        g.mesh.visible = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public updateGrenades(
+    dt: number,
+    doors: readonly ArmoryDoorState[],
+    pierUnlocked: boolean,
+    onDetonate: (x: number, y: number, z: number) => void
+  ): void {
+    for (let i = 0; i < this.grenades.length; i++) {
+      const g = this.grenades[i];
+      if (!g.active) continue;
+
+      g.fuse -= dt;
+      if (g.fuse <= 0) {
+        g.active = false;
+        g.mesh.visible = false;
+        onDetonate(g.x, g.y, g.z);
+        continue;
+      }
+
+      g.vy -= 18.5 * dt;
+      const nextX = g.x + g.vx * dt;
+      if (pointBlockedByArena(nextX, g.y, g.z, 0.14, doors, pierUnlocked)) {
+        g.vx *= -0.45;
+      } else {
+        g.x = nextX;
+      }
+
+      const nextZ = g.z + g.vz * dt;
+      if (pointBlockedByArena(g.x, g.y, nextZ, 0.14, doors, pierUnlocked)) {
+        g.vz *= -0.45;
+      } else {
+        g.z = nextZ;
+      }
+
+      g.y += g.vy * dt;
+      if (g.y <= 0.12) {
+        g.y = 0.12;
+        if (Math.abs(g.vy) > 1.2) {
+          g.vy = -g.vy * 0.42;
+        } else {
+          g.vy = 0;
+        }
+        g.vx *= 0.72;
+        g.vz *= 0.72;
+      }
+
+      g.mesh.position.set(g.x, g.y, g.z);
+      g.mesh.rotation.x += (g.vx + g.vz) * dt * 2.5;
+      g.mesh.rotation.z += dt * 4.0;
+    }
+  }
+
+  public spawnClaymore(x: number, z: number, dirX: number, dirZ: number): boolean {
+    let slot: ClaymoreSlot | null = null;
+    for (let i = 0; i < this.claymores.length; i++) {
+      if (!this.claymores[i].active) {
+        slot = this.claymores[i];
+        break;
+      }
+    }
+    if (!slot) slot = this.claymores[0];
+
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+
+    slot.active = true;
+    slot.x = x;
+    slot.z = z;
+    slot.dirX = nx;
+    slot.dirZ = nz;
+    slot.armTimer = CONFIG.CLAYMORE_ARM_DELAY;
+    slot.mesh.position.set(x, 0.11, z);
+    slot.mesh.rotation.y = Math.atan2(nx, nz);
+    slot.mesh.visible = true;
+    return true;
+  }
+
+  public updateClaymores(
+    dt: number,
+    onTrigger: (x: number, z: number, dirX: number, dirZ: number) => void
+  ): void {
+    const trigSq = CONFIG.CLAYMORE_TRIGGER_RADIUS * CONFIG.CLAYMORE_TRIGGER_RADIUS;
+    for (let i = 0; i < this.claymores.length; i++) {
+      const c = this.claymores[i];
+      if (!c.active) continue;
+      if (c.armTimer > 0) {
+        c.armTimer = Math.max(0, c.armTimer - dt);
+        continue;
+      }
+
+      for (let r = 0; r < this.rombies.length; r++) {
+        const rm = this.rombies[r];
+        if (!rm.active || rm.isDying) continue;
+        const dx = rm.x - c.x;
+        const dz = rm.z - c.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq > trigSq) continue;
+        const dist = Math.sqrt(dSq) || 1;
+        const dot = (dx * c.dirX + dz * c.dirZ) / dist;
+        if (dot >= CONFIG.CLAYMORE_TRIGGER_COS) {
+          c.active = false;
+          c.mesh.visible = false;
+          onTrigger(c.x, c.z, c.dirX, c.dirZ);
+          break;
+        }
+      }
+    }
+  }
+
+  public spawnLavaProjectile(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number
+  ): boolean {
+    let slot: LavaProjectileSlot | null = null;
+    for (let i = 0; i < this.lavaProjectiles.length; i++) {
+      if (!this.lavaProjectiles[i].active) {
+        slot = this.lavaProjectiles[i];
+        break;
+      }
+    }
+    if (!slot) slot = this.lavaProjectiles[0];
+
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.life = 3.5;
+    slot.sparkTimer = 0;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.visible = true;
+    return true;
+  }
+
+  public updateLavaProjectiles(
+    dt: number,
+    doors: readonly ArmoryDoorState[],
+    pierUnlocked: boolean,
+    onImpact: (x: number, y: number, z: number) => void
+  ): void {
+    for (let i = 0; i < this.lavaProjectiles.length; i++) {
+      const p = this.lavaProjectiles[i];
+      if (!p.active) continue;
+
+      p.life -= dt;
+      p.vy -= 14.5 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.mesh.position.set(p.x, p.y, p.z);
+      p.mesh.rotation.x += dt * 7;
+      p.mesh.rotation.y += dt * 5;
+
+      p.sparkTimer += dt;
+      if (p.sparkTimer >= 0.05) {
+        p.sparkTimer = 0;
+        this.spawnSparks(p.x, p.y, p.z, 1, CONFIG.COLORS.LAVA_ORANGE);
+      }
+
+      let hit = p.y <= 0.14 || p.life <= 0;
+      if (!hit && p.y <= 1.95) {
+        for (let r = 0; r < this.rombies.length; r++) {
+          const rm = this.rombies[r];
+          if (!rm.active || rm.isDying) continue;
+          const dx = rm.x - p.x;
+          const dz = rm.z - p.z;
+          if (dx * dx + dz * dz <= 0.68) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit && pointBlockedByArena(p.x, p.y, p.z, 0.18, doors, pierUnlocked)) {
+        hit = true;
+      }
+
+      if (hit) {
+        p.active = false;
+        p.mesh.visible = false;
+        onImpact(p.x, Math.max(0.05, p.y), p.z);
+      }
+    }
+  }
+
+  public spawnLavaPool(x: number, z: number): void {
+    let slot: LavaPoolSlot | null = null;
+    let oldestLife = Infinity;
+    for (let i = 0; i < this.lavaPools.length; i++) {
+      const lp = this.lavaPools[i];
+      if (!lp.active) {
+        slot = lp;
+        break;
+      }
+      if (lp.life < oldestLife) {
+        oldestLife = lp.life;
+        slot = lp;
+      }
+    }
+    if (!slot) return;
+
+    slot.active = true;
+    slot.x = x;
+    slot.z = z;
+    slot.life = CONFIG.LAVA_POOL_DURATION;
+    slot.damageTimer = 0.08;
+    slot.emberTimer = 0.05;
+    slot.mat.opacity = 0.78;
+    slot.mesh.position.set(x, x > 17.5 ? 0.048 : 0.032, z);
+    slot.mesh.scale.setScalar(1);
+    slot.mesh.visible = true;
+  }
+
+  public updateLavaPools(
+    dt: number,
+    onDamageTick: (poolX: number, poolZ: number, radius: number, damage: number) => void
+  ): void {
+    for (let i = 0; i < this.lavaPools.length; i++) {
+      const lp = this.lavaPools[i];
+      if (!lp.active) continue;
+
+      lp.life -= dt;
+      if (lp.life <= 0) {
+        lp.active = false;
+        lp.mesh.visible = false;
+        continue;
+      }
+
+      const pulse = 1 + 0.04 * Math.sin(lp.life * 8);
+      lp.mesh.scale.setScalar(pulse);
+      lp.mat.opacity = lp.life < 1.2 ? Math.max(0, (lp.life / 1.2) * 0.78) : 0.78;
+
+      lp.emberTimer -= dt;
+      if (lp.emberTimer <= 0) {
+        lp.emberTimer = 0.22;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.random() * CONFIG.LAVA_POOL_RADIUS * 0.85;
+        this.spawnSparks(
+          lp.x + Math.cos(ang) * rad,
+          0.12,
+          lp.z + Math.sin(ang) * rad,
+          1,
+          CONFIG.COLORS.LAVA_ORANGE
+        );
+      }
+
+      lp.damageTimer -= dt;
+      if (lp.damageTimer <= 0) {
+        lp.damageTimer = 0.25;
+        onDamageTick(lp.x, lp.z, CONFIG.LAVA_POOL_RADIUS, CONFIG.LAVA_POOL_DPS * 0.25);
+      }
+    }
+  }
+
   public updateEffects(dt: number): void {
     let tracerDirty = false;
     for (let i = 0; i < CONFIG.MAX_TRACERS; i++) {
@@ -468,10 +1018,14 @@ export class ObjectPools {
     for (let i = 0; i < this.rombies.length; i++) {
       this.rombies[i].active = false;
       this.rombies[i].isDying = false;
+      this.rombies[i].staggerTimer = 0;
+      this.rombies[i].headPopped = false;
+      this.rombies[i].rig.headGroup.visible = true;
       this.rombies[i].rig.root.visible = false;
       this.hitboxTargets[i].active = false;
       this.shadowInstanced.setMatrixAt(i, _mat4);
     }
+    this.shadowsWereActive = false;
     this.shadowInstanced.instanceMatrix.needsUpdate = true;
 
     _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
@@ -486,12 +1040,42 @@ export class ObjectPools {
       this.sparkInstanced.setMatrixAt(i, _mat4);
     }
     this.sparkInstanced.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < this.grenades.length; i++) {
+      this.grenades[i].active = false;
+      this.grenades[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.claymores.length; i++) {
+      this.claymores[i].active = false;
+      this.claymores[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.lavaProjectiles.length; i++) {
+      this.lavaProjectiles[i].active = false;
+      this.lavaProjectiles[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.lavaPools.length; i++) {
+      this.lavaPools[i].active = false;
+      this.lavaPools[i].mesh.visible = false;
+    }
   }
 
   public dispose(): void {
+    this.shadowInstanced.dispose();
+    this.tracerInstanced.dispose();
+    this.sparkInstanced.dispose();
     this.tracerGeo.dispose();
     this.tracerMat.dispose();
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
+    this.grenadeGeo.dispose();
+    this.grenadeMat.dispose();
+    this.claymoreGeo.dispose();
+    this.claymoreMat.dispose();
+    this.lavaProjGeo.dispose();
+    this.lavaProjMat.dispose();
+    this.lavaPoolGeo.dispose();
+    for (let i = 0; i < this.lavaPools.length; i++) {
+      this.lavaPools[i].mat.dispose();
+    }
   }
 }

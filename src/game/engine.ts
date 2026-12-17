@@ -1,36 +1,64 @@
 import * as THREE from 'three';
-import { ARENA_OBSTACLES, CONFIG, ROMBIE_SPAWN_POINTS, WEAPONS, WeaponId } from './config';
+import { ARENA_OBSTACLES, CONFIG, MYSTERY_BOX_POOL, ROMBIE_SPAWN_POINTS, WEAPONS, WeaponId } from './config';
 import {
   applyDamageToPlayer,
+  ArmoryWeaponId,
   awardDoubloons,
   buildHudSnapshot,
   calculateHitReward,
   calculateShotDamage,
   calculateWaveConfig,
+  computeShotPelletReward,
   computeTouchLookDelta,
   ControlMode,
   createInitialGameState,
+  findMeleeCutlassTarget,
   finishWeaponReload,
   GameState,
+  hasAnyWeaponNeedingAmmo,
   HudSnapshot,
   hudSnapshotsEqual,
   pickRombieArchetype,
   resolveArenaMovement,
   startWeaponReload,
+  stepMysteryBox,
+  stepPlayerHealthRegen,
+  tryBuyAmmoBox,
+  tryBuyArmoryWeapon,
+  tryBuyClaymorePack,
+  tryBuyGrenadePack,
   tryBuyIronKraken,
   tryBuySmgOrAmmo,
+  tryConsumeClaymore,
+  tryConsumeGrenade,
+  tryOpenArmoryDoor,
+  trySpinMysteryBox,
+  tryTakeMysteryBoxWeapon,
   tryUnlockPier,
 } from './state';
-import { ArenaBuildResult, AssetFactory, WeaponViewmodelRig } from './assets';
+import {
+  ArenaBuildResult,
+  AssetFactory,
+  DEFAULT_WEAPON_ATTACH_POINTS,
+  WeaponViewmodelRig,
+} from './assets';
 import { ObjectPools } from './pools';
 import { RombieAI } from './ai';
 import { AudioEngine } from './audio';
 import { AdsWeaponProfile, CrosshairAdsController, DEFAULT_ADS_PROFILE } from './crosshairAds';
-import { createHitResult, HitboxDebugVisualizer, raycastRombies } from './hitboxes';
+import { CombatHudController, FloatingPointKind } from './combatHud';
+import {
+  createHitResult,
+  HitboxDebugVisualizer,
+  raycastArenaObstacles,
+  raycastArmoryDoors,
+  raycastRombies,
+  raycastRombiesPiercing,
+} from './hitboxes';
 import { AabbZone, BARRICADE_CONFIG, BarricadeSystem, CircleZone } from './barricades';
+import { ArmoryDoorSystem } from './armory';
 
 // Pre-allocated zero-GC scratch objects
-const _raycaster = new THREE.Raycaster();
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _muzzleWorld = new THREE.Vector3();
@@ -39,10 +67,24 @@ const _rightVec = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _pushScratch = { x: 0, z: 0 };
 const _hitResult = createHitResult();
+const _pierceResults = [createHitResult(), createHitResult(), createHitResult()];
+
+const ALL_WEAPONS: readonly WeaponId[] = [
+  'flintlock',
+  'smg',
+  'rifle',
+  'shotgun',
+  'sniper',
+  'raygun',
+  'lavalauncher',
+  'chaingun',
+];
 
 const WEAPON_ADS_PROFILES: Record<WeaponId, AdsWeaponProfile> = {
   flintlock: {
     ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.flintlock.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.flintlock.adsPos,
     hipFov: CONFIG.FOV_HIP,
     adsFov: CONFIG.FOV_ADS,
     adsSensitivityScale: 0.48,
@@ -54,6 +96,8 @@ const WEAPON_ADS_PROFILES: Record<WeaponId, AdsWeaponProfile> = {
   },
   smg: {
     ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.smg.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.smg.adsPos,
     hipFov: CONFIG.FOV_HIP,
     adsFov: 54,
     adsSensitivityScale: 0.52,
@@ -62,6 +106,84 @@ const WEAPON_ADS_PROFILES: Record<WeaponId, AdsWeaponProfile> = {
     sprintBloomPx: 18,
     shotBloomKickPx: 7,
     maxBloomPx: 38,
+  },
+  rifle: {
+    ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.rifle.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.rifle.adsPos,
+    hipFov: CONFIG.FOV_HIP,
+    adsFov: WEAPONS.rifle.adsFov ?? 48,
+    adsSensitivityScale: 0.46,
+    baseGapPx: 10,
+    moveBloomPx: 8,
+    sprintBloomPx: 18,
+    shotBloomKickPx: 8,
+    maxBloomPx: 38,
+  },
+  shotgun: {
+    ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.shotgun.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.shotgun.adsPos,
+    hipFov: CONFIG.FOV_HIP,
+    adsFov: WEAPONS.shotgun.adsFov ?? 58,
+    adsSensitivityScale: 0.58,
+    baseGapPx: 20,
+    moveBloomPx: 9,
+    sprintBloomPx: 20,
+    shotBloomKickPx: 15,
+    maxBloomPx: 46,
+  },
+  sniper: {
+    ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.sniper.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.sniper.adsPos,
+    hipFov: CONFIG.FOV_HIP,
+    adsFov: WEAPONS.sniper.adsFov ?? 34,
+    adsSensitivityScale: 0.34,
+    baseGapPx: 14,
+    moveBloomPx: 12,
+    sprintBloomPx: 24,
+    shotBloomKickPx: 16,
+    maxBloomPx: 44,
+  },
+  raygun: {
+    ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.raygun.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.raygun.adsPos,
+    hipFov: CONFIG.FOV_HIP,
+    adsFov: WEAPONS.raygun.adsFov ?? 52,
+    adsSensitivityScale: 0.52,
+    baseGapPx: 10,
+    moveBloomPx: 6,
+    sprintBloomPx: 15,
+    shotBloomKickPx: 9,
+    maxBloomPx: 32,
+  },
+  lavalauncher: {
+    ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.lavalauncher.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.lavalauncher.adsPos,
+    hipFov: CONFIG.FOV_HIP,
+    adsFov: WEAPONS.lavalauncher.adsFov ?? 56,
+    adsSensitivityScale: 0.54,
+    baseGapPx: 16,
+    moveBloomPx: 10,
+    sprintBloomPx: 20,
+    shotBloomKickPx: 14,
+    maxBloomPx: 44,
+  },
+  chaingun: {
+    ...DEFAULT_ADS_PROFILE,
+    hipPos: DEFAULT_WEAPON_ATTACH_POINTS.chaingun.hipPos,
+    adsPos: DEFAULT_WEAPON_ATTACH_POINTS.chaingun.adsPos,
+    hipFov: CONFIG.FOV_HIP,
+    adsFov: WEAPONS.chaingun.adsFov ?? 52,
+    adsSensitivityScale: 0.48,
+    baseGapPx: 16,
+    moveBloomPx: 10,
+    sprintBloomPx: 20,
+    shotBloomKickPx: 5,
+    maxBloomPx: 42,
   },
 };
 
@@ -97,8 +219,10 @@ export class GameEngine {
   private ai: RombieAI;
   private audio: AudioEngine;
   private crosshairAds: CrosshairAdsController;
+  private combatHud: CombatHudController;
   private hitboxDebug: HitboxDebugVisualizer;
   private barricades: BarricadeSystem;
+  private armory: ArmoryDoorSystem;
   private barricadeObstacles: AabbZone[] = [];
   private barricadeSpawnZones: CircleZone[] = [];
 
@@ -118,11 +242,19 @@ export class GameEngine {
   private yaw = CONFIG.PLAYER_SPAWN.yaw;
   private pitch = 0;
 
-  // Viewmodel juice
+  // Viewmodel, camera recoil spring & quick-melee juice
   private recoilOffset = 0;
+  private camRecoilPitch = 0;
+  private camRecoilPitchVel = 0;
+  private camRecoilYaw = 0;
+  private meleeCooldown = 0;
+  private meleeAnimTimer = 0;
+  private sprintCantAlpha = 0;
   private muzzleFlashTimer = 0;
   private walkBobPhase = 0;
   private spawnTimer = 0;
+  private mysteryBoxSpinVisTimer = 0;
+  private mysteryBoxVisIndex = 0;
 
   // Input tracking
   private heldKeys = new Set<string>();
@@ -163,6 +295,7 @@ export class GameEngine {
   private boundMouseMove: (e: MouseEvent) => void;
   private boundMouseDown: (e: MouseEvent) => void;
   private boundMouseUp: (e: MouseEvent) => void;
+  private boundWheel: (e: WheelEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundPointerLockChange: () => void;
   private boundBlur: () => void;
@@ -232,8 +365,13 @@ export class GameEngine {
     this.ai = new RombieAI();
     this.audio = new AudioEngine();
     this.crosshairAds = new CrosshairAdsController(WEAPON_ADS_PROFILES.flintlock);
+    this.combatHud = new CombatHudController();
     this.hitboxDebug = new HitboxDebugVisualizer(this.scene, CONFIG.MAX_ACTIVE_ROMBIES);
     this.barricades = new BarricadeSystem(this.scene, BARRICADE_CONFIG.maxActiveBarricades);
+    this.armory = new ArmoryDoorSystem(this.scene);
+    for (let i = 0; i < this.armory.doorLeafMeshes.length; i++) {
+      this.arena.collidableMeshes.push(this.armory.doorLeafMeshes[i]);
+    }
     for (let i = 0; i < ROMBIE_SPAWN_POINTS.length; i++) {
       const sp = ROMBIE_SPAWN_POINTS[i];
       this.barricadeSpawnZones.push({ x: sp.x, z: sp.z, radius: 1.6 });
@@ -245,10 +383,17 @@ export class GameEngine {
     this.viewmodels = {
       flintlock: this.assets.createWeaponViewmodel('flintlock'),
       smg: this.assets.createWeaponViewmodel('smg'),
+      rifle: this.assets.createWeaponViewmodel('rifle'),
+      shotgun: this.assets.createWeaponViewmodel('shotgun'),
+      sniper: this.assets.createWeaponViewmodel('sniper'),
+      raygun: this.assets.createWeaponViewmodel('raygun'),
+      lavalauncher: this.assets.createWeaponViewmodel('lavalauncher'),
+      chaingun: this.assets.createWeaponViewmodel('chaingun'),
     };
-    this.weaponPivot.add(this.viewmodels.flintlock.root);
-    this.weaponPivot.add(this.viewmodels.smg.root);
-    this.viewmodels.smg.root.visible = false;
+    for (const id of ALL_WEAPONS) {
+      this.weaponPivot.add(this.viewmodels[id].root);
+      this.viewmodels[id].root.visible = id === 'flintlock';
+    }
     this.weaponPivot.position.set(0.22, -0.22, -0.38);
 
     // 5. Initial State
@@ -274,6 +419,7 @@ export class GameEngine {
     this.boundMouseMove = this.handleMouseMove.bind(this);
     this.boundMouseDown = this.handleMouseDown.bind(this);
     this.boundMouseUp = this.handleMouseUp.bind(this);
+    this.boundWheel = this.handleWheel.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
     this.boundBlur = this.clearInputs.bind(this);
@@ -290,6 +436,7 @@ export class GameEngine {
     window.addEventListener('mousemove', this.boundMouseMove);
     this.renderer.domElement.addEventListener('mousedown', this.boundMouseDown);
     window.addEventListener('mouseup', this.boundMouseUp);
+    window.addEventListener('wheel', this.boundWheel, { passive: true });
     this.renderer.domElement.addEventListener('contextmenu', this.boundContextMenu);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     window.addEventListener('blur', this.boundBlur);
@@ -325,11 +472,11 @@ export class GameEngine {
   private seedTitleShowcaseRombies(): void {
     this.pools.resetAll();
     const spots: [number, number, 'deckhand' | 'cutthroat' | 'quartermaster'][] = [
-      [-4.2, -1.5, 'deckhand'],
-      [3.8, -3.0, 'cutthroat'],
-      [1.2, -8.5, 'quartermaster'],
-      [-6.5, 8.0, 'deckhand'],
-      [10.5, 2.2, 'cutthroat'],
+      [-11.5, 8.5, 'deckhand'],
+      [9.0, 11.0, 'cutthroat'],
+      [0.0, 12.2, 'quartermaster'],
+      [-11.0, -9.5, 'deckhand'],
+      [11.5, -8.5, 'cutthroat'],
     ];
     for (const [x, z, type] of spots) {
       const r = this.pools.spawnRombie(type, x, z, 1, 1);
@@ -347,6 +494,7 @@ export class GameEngine {
     this.state.waveBannerTimer = 2.6;
     this.syncBodyState();
     this.crosshairAds.refreshDom();
+    this.combatHud.refreshDom();
     this.audio.playFoghornRoundStart();
     this.requestPointerLockSafe();
     this.pushHudSnapshot();
@@ -368,6 +516,7 @@ export class GameEngine {
     this.clearInputs();
     this.syncBodyState();
     this.crosshairAds.refreshDom();
+    this.combatHud.refreshDom();
     this.requestPointerLockSafe();
     this.pushHudSnapshot();
   }
@@ -392,15 +541,21 @@ export class GameEngine {
     this.pushHudSnapshot();
   }
 
+  private switchToWeaponVisual(id: WeaponId): void {
+    for (const w of ALL_WEAPONS) {
+      this.viewmodels[w].root.visible = w === id;
+      this.viewmodels[w].muzzleFlash.visible = false;
+    }
+    this.crosshairAds.setProfile(WEAPON_ADS_PROFILES[id]);
+  }
+
   public switchWeapon(id: WeaponId): void {
     if (this.state.phase !== 'playing') return;
     if (!this.state.ownedWeapons.includes(id) || this.state.activeWeapon === id) return;
     this.state.activeWeapon = id;
     this.state.isReloading = false;
     this.state.reloadTimer = 0;
-    this.viewmodels.flintlock.root.visible = id === 'flintlock';
-    this.viewmodels.smg.root.visible = id === 'smg';
-    this.crosshairAds.setProfile(WEAPON_ADS_PROFILES[id]);
+    this.switchToWeaponVisual(id);
     this.recoilOffset = 0.08; // quick draw dip
     this.audio.playReloadClick();
     this.pushHudSnapshot();
@@ -520,6 +675,47 @@ export class GameEngine {
     this.tryContextInteract();
   }
 
+  public triggerThrowGrenade(): void {
+    if (this.state.phase !== 'playing') return;
+    if (!tryConsumeGrenade(this.state)) return;
+
+    this.audio.unlock();
+    this.audio.playPinPull();
+    _camEuler.set(this.pitch, this.yaw, 0, 'YXZ');
+    _rayDir.set(0, 0, -1).applyEuler(_camEuler).normalize();
+    const speed = CONFIG.GRENADE_THROW_SPEED;
+    this.pools.spawnGrenade(
+      this.playerX + _rayDir.x * 0.45,
+      this.playerY - 0.14,
+      this.playerZ + _rayDir.z * 0.45,
+      _rayDir.x * speed,
+      _rayDir.y * speed + 3.2,
+      _rayDir.z * speed
+    );
+    this.pushHudSnapshot();
+  }
+
+  public triggerPlaceClaymore(): void {
+    if (this.state.phase !== 'playing') return;
+    if (!tryConsumeClaymore(this.state)) return;
+
+    this.audio.unlock();
+    this.audio.playReloadClick();
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    resolveArenaMovement(
+      this.playerX + fwdX * 0.85,
+      this.playerZ + fwdZ * 0.85,
+      0.24,
+      this.state.pierUnlocked,
+      undefined,
+      _pushScratch
+    );
+    this.armory.resolveCircleCollision(_pushScratch.x, _pushScratch.z, 0.24, true, _pushScratch);
+    this.pools.spawnClaymore(_pushScratch.x, _pushScratch.z, fwdX, fwdZ);
+    this.pushHudSnapshot();
+  }
+
   private rebuildBarricadeObstacles(pierUnlocked: boolean): void {
     this.barricadeObstacles.length = 0;
     for (let i = 0; i < ARENA_OBSTACLES.length; i++) {
@@ -533,6 +729,16 @@ export class GameEngine {
         maxZ: obs.maxZ,
       });
     }
+    // Prevent sandbag barricades from blocking the Armory doorways
+    for (let i = 0; i < this.armory.doors.length; i++) {
+      const d = this.armory.doors[i];
+      this.barricadeObstacles.push({
+        minX: d.minX - 0.3,
+        maxX: d.maxX + 0.3,
+        minZ: d.minZ - 0.65,
+        maxZ: d.maxZ + 0.65,
+      });
+    }
   }
 
   public resetGame(): void {
@@ -543,6 +749,7 @@ export class GameEngine {
     this.state = createInitialGameState(keepBest, keepMuted, keepPerf);
     this.pools.resetAll();
     this.barricades.reset();
+    this.armory.reset();
     this.rebuildBarricadeObstacles(false);
     this.ai.reset();
     this.clearInputs();
@@ -558,19 +765,31 @@ export class GameEngine {
     this.yaw = CONFIG.PLAYER_SPAWN.yaw;
     this.pitch = 0;
     this.recoilOffset = 0;
+    this.camRecoilPitch = 0;
+    this.camRecoilPitchVel = 0;
+    this.camRecoilYaw = 0;
+    this.meleeCooldown = 0;
+    this.meleeAnimTimer = 0;
+    this.sprintCantAlpha = 0;
     this.muzzleFlashTimer = 0;
     this.spawnTimer = 0.4;
+    this.mysteryBoxSpinVisTimer = 0;
+    this.mysteryBoxVisIndex = 0;
 
     // Reset Arena visuals
     this.arena.debrisGateGroup.visible = true;
     this.arena.debrisGateGroup.position.y = 0;
-    this.viewmodels.flintlock.root.visible = true;
-    this.viewmodels.smg.root.visible = false;
-    this.viewmodels.flintlock.muzzleFlash.visible = false;
-    this.viewmodels.smg.muzzleFlash.visible = false;
+    this.arena.mysteryBox.lidPivot.rotation.z = 0;
+    this.arena.mysteryBox.previewAnchor.visible = false;
+    for (const w of ALL_WEAPONS) {
+      this.viewmodels[w].root.visible = w === 'flintlock';
+      this.viewmodels[w].muzzleFlash.visible = false;
+      this.arena.mysteryBox.previewMeshes[w].visible = false;
+    }
 
     this.crosshairAds.setProfile(WEAPON_ADS_PROFILES.flintlock);
     this.crosshairAds.reset(this.camera);
+    this.combatHud.reset();
     this.camera.position.set(this.playerX, this.playerY, this.playerZ);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }
@@ -704,17 +923,42 @@ export class GameEngine {
         this.audio.playReloadClick();
         this.pushHudSnapshot();
       }
-    } else if (e.code === 'Digit1') {
-      this.switchWeapon('flintlock');
-    } else if (e.code === 'Digit2') {
-      this.switchWeapon('smg');
+    } else if (
+      e.code === 'Digit1' ||
+      e.code === 'Digit2' ||
+      e.code === 'Digit3' ||
+      e.code === 'Digit4' ||
+      e.code === 'Digit5' ||
+      e.code === 'Digit6' ||
+      e.code === 'Digit7' ||
+      e.code === 'Digit8'
+    ) {
+      const slotIdx = parseInt(e.code.slice(5), 10) - 1;
+      const targetWeapon = this.state.ownedWeapons[slotIdx];
+      if (targetWeapon) this.switchWeapon(targetWeapon);
     } else if (e.code === 'KeyF') {
       this.tryContextInteract();
-    } else if (e.code === 'KeyQ' || e.code === 'KeyV') {
+    } else if (e.code === 'KeyG' && !e.repeat) {
+      this.triggerThrowGrenade();
+    } else if ((e.code === 'KeyX' || e.code === 'KeyB') && !e.repeat) {
+      this.triggerPlaceClaymore();
+    } else if (e.code === 'KeyQ') {
       this.adsHeld = !this.adsHeld;
+    } else if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
+      this.tryMeleeSlash();
     } else if (e.code === 'KeyH') {
       this.hitboxDebug.toggle();
     }
+  }
+
+  private handleWheel(e: WheelEvent): void {
+    if (this.state.phase !== 'playing' || this.state.ownedWeapons.length <= 1) return;
+    if (Math.abs(e.deltaY) < 4) return;
+    const owned = this.state.ownedWeapons;
+    const idx = owned.indexOf(this.state.activeWeapon);
+    const step = e.deltaY > 0 ? 1 : -1;
+    const nextIdx = (idx + step + owned.length) % owned.length;
+    this.switchWeapon(owned[nextIdx]);
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
@@ -773,70 +1017,114 @@ export class GameEngine {
     itemName: string | null;
     cost: number | null;
     affordable: boolean;
-    kind: 'wallbuy' | 'gate' | 'perk' | null;
+    kind:
+      | 'wallbuy'
+      | 'gate'
+      | 'perk'
+      | 'door'
+      | 'armory_weapon'
+      | 'ammo_box'
+      | 'mystery_box'
+      | 'grenade_pack'
+      | 'claymore_pack'
+      | null;
+    doorIndex?: number;
+    weaponId?: ArmoryWeaponId;
   } {
     if (this.state.phase !== 'playing') {
       return { prompt: null, itemName: null, cost: null, affordable: false, kind: null };
     }
 
+    let bestDistSq = Infinity;
+    let best: {
+      prompt: string | null;
+      itemName: string | null;
+      cost: number | null;
+      affordable: boolean;
+      kind:
+        | 'wallbuy'
+        | 'gate'
+        | 'perk'
+        | 'door'
+        | 'armory_weapon'
+        | 'ammo_box'
+        | 'mystery_box'
+        | 'grenade_pack'
+        | 'claymore_pack'
+        | null;
+      doorIndex?: number;
+      weaponId?: ArmoryWeaponId;
+    } = { prompt: null, itemName: null, cost: null, affordable: false, kind: null };
+
+    const wallRangeSq = CONFIG.INTERACT_RANGE * CONFIG.INTERACT_RANGE;
     const dxWall = this.playerX - CONFIG.WALL_BUY_POS.x;
     const dzWall = this.playerZ - CONFIG.WALL_BUY_POS.z;
-    if (dxWall * dxWall + dzWall * dzWall <= CONFIG.INTERACT_RANGE * CONFIG.INTERACT_RANGE) {
+    const wallDistSq = dxWall * dxWall + dzWall * dzWall;
+    if (wallDistSq <= wallRangeSq && wallDistSq < bestDistSq) {
+      bestDistSq = wallDistSq;
       const ownsSmg = this.state.ownedWeapons.includes('smg');
       if (!ownsSmg) {
-        return {
+        best = {
           prompt: `[F] Buy Corsair SMG — ${CONFIG.SMG_BUY_COST} Doubloons`,
           itemName: 'Corsair SMG',
           cost: CONFIG.SMG_BUY_COST,
           affordable: this.state.doubloons >= CONFIG.SMG_BUY_COST,
           kind: 'wallbuy',
         };
+      } else {
+        const smgAmmo = this.state.weaponAmmo.smg;
+        if (smgAmmo.mag < WEAPONS.smg.magSize || smgAmmo.reserve < WEAPONS.smg.maxReserve) {
+          best = {
+            prompt: `[F] Refill Corsair SMG Ammo — ${CONFIG.SMG_AMMO_COST} Doubloons`,
+            itemName: 'SMG Ammo',
+            cost: CONFIG.SMG_AMMO_COST,
+            affordable: this.state.doubloons >= CONFIG.SMG_AMMO_COST,
+            kind: 'wallbuy',
+          };
+        } else {
+          best = {
+            prompt: 'Corsair SMG Ammo Full',
+            itemName: 'Ammo Full',
+            cost: null,
+            affordable: true,
+            kind: 'wallbuy',
+          };
+        }
       }
-      const smgAmmo = this.state.weaponAmmo.smg;
-      if (smgAmmo.mag < WEAPONS.smg.magSize || smgAmmo.reserve < WEAPONS.smg.maxReserve) {
-        return {
-          prompt: `[F] Refill Corsair SMG Ammo — ${CONFIG.SMG_AMMO_COST} Doubloons`,
-          itemName: 'SMG Ammo',
-          cost: CONFIG.SMG_AMMO_COST,
-          affordable: this.state.doubloons >= CONFIG.SMG_AMMO_COST,
-          kind: 'wallbuy',
-        };
-      }
-      return {
-        prompt: 'Corsair SMG Ammo Full',
-        itemName: 'Ammo Full',
-        cost: null,
-        affordable: true,
-        kind: 'wallbuy',
-      };
     }
 
     const dxPerk = this.playerX - CONFIG.PERK_JUGG_POS.x;
     const dzPerk = this.playerZ - CONFIG.PERK_JUGG_POS.z;
-    if (dxPerk * dxPerk + dzPerk * dzPerk <= CONFIG.INTERACT_RANGE * CONFIG.INTERACT_RANGE) {
+    const perkDistSq = dxPerk * dxPerk + dzPerk * dzPerk;
+    if (perkDistSq <= wallRangeSq && perkDistSq < bestDistSq) {
+      bestDistSq = perkDistSq;
       if (!this.state.hasIronKraken) {
-        return {
+        best = {
           prompt: `[F] Drink Iron Kraken Rum (${CONFIG.PERK_JUGG_MAX_HP} HP) — ${CONFIG.PERK_JUGG_COST} Doubloons`,
           itemName: 'Iron Kraken',
           cost: CONFIG.PERK_JUGG_COST,
           affordable: this.state.doubloons >= CONFIG.PERK_JUGG_COST,
           kind: 'perk',
         };
+      } else {
+        best = {
+          prompt: `Iron Kraken Rum Active (${CONFIG.PERK_JUGG_MAX_HP} Max HP)`,
+          itemName: 'Iron Kraken',
+          cost: null,
+          affordable: true,
+          kind: 'perk',
+        };
       }
-      return {
-        prompt: `Iron Kraken Rum Active (${CONFIG.PERK_JUGG_MAX_HP} Max HP)`,
-        itemName: 'Iron Kraken',
-        cost: null,
-        affordable: true,
-        kind: 'perk',
-      };
     }
 
     if (!this.state.pierUnlocked) {
       const dxGate = this.playerX - CONFIG.PIER_GATE_POS.x;
       const dzGate = this.playerZ - CONFIG.PIER_GATE_POS.z;
-      if (dxGate * dxGate + dzGate * dzGate <= (CONFIG.INTERACT_RANGE + 0.6) * (CONFIG.INTERACT_RANGE + 0.6)) {
-        return {
+      const gateDistSq = dxGate * dxGate + dzGate * dzGate;
+      const gateRangeSq = (CONFIG.INTERACT_RANGE + 0.6) * (CONFIG.INTERACT_RANGE + 0.6);
+      if (gateDistSq <= gateRangeSq && gateDistSq < bestDistSq) {
+        bestDistSq = gateDistSq;
+        best = {
           prompt: `[F] Clear Pier Debris — ${CONFIG.PIER_GATE_COST} Doubloons`,
           itemName: 'Pier Gate',
           cost: CONFIG.PIER_GATE_COST,
@@ -846,19 +1134,275 @@ export class GameEngine {
       }
     }
 
-    return { prompt: null, itemName: null, cost: null, affordable: false, kind: null };
+    // Buyable Armory Doors (750 Doubloons each to unlock permanently)
+    const doorMatch = this.armory.findNearestInteractableDoor(this.playerX, this.playerZ);
+    if (doorMatch && doorMatch.distSq < bestDistSq) {
+      bestDistSq = doorMatch.distSq;
+      const door = this.armory.doors[doorMatch.index];
+      best = {
+        prompt: `[F] Open ${door.label} Armory Door — ${door.cost} Doubloons`,
+        itemName: `${door.label} Door`,
+        cost: door.cost,
+        affordable: this.state.doubloons >= door.cost,
+        kind: 'door',
+        doorIndex: doorMatch.index,
+      };
+    }
+
+    const armoryRangeSq = CONFIG.ARMORY_INTERACT_RANGE * CONFIG.ARMORY_INTERACT_RANGE;
+    const armoryStations: ReadonlyArray<{
+      weaponId: ArmoryWeaponId;
+      pos: { readonly x: number; readonly z: number };
+      cost: number;
+    }> = [
+      { weaponId: 'rifle', pos: CONFIG.ARMORY_RIFLE_POS, cost: CONFIG.RIFLE_BUY_COST },
+      { weaponId: 'shotgun', pos: CONFIG.ARMORY_SHOTGUN_POS, cost: CONFIG.SHOTGUN_BUY_COST },
+      { weaponId: 'sniper', pos: CONFIG.ARMORY_SNIPER_POS, cost: CONFIG.SNIPER_BUY_COST },
+    ];
+    for (let i = 0; i < armoryStations.length; i++) {
+      const st = armoryStations[i];
+      const dx = this.playerX - st.pos.x;
+      const dz = this.playerZ - st.pos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= armoryRangeSq && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        const spec = WEAPONS[st.weaponId];
+        const owned = this.state.ownedWeapons.includes(st.weaponId);
+        if (owned) {
+          best = {
+            prompt: `${spec.name} Owned — Refill at Ammo Box`,
+            itemName: 'Owned',
+            cost: null,
+            affordable: true,
+            kind: 'armory_weapon',
+            weaponId: st.weaponId,
+          };
+        } else {
+          best = {
+            prompt: `[F] Buy ${spec.name} — ${st.cost} Doubloons`,
+            itemName: spec.name,
+            cost: st.cost,
+            affordable: this.state.doubloons >= st.cost,
+            kind: 'armory_weapon',
+            weaponId: st.weaponId,
+          };
+        }
+      }
+    }
+
+    const dxAmmo = this.playerX - CONFIG.ARMORY_AMMO_BOX_POS.x;
+    const dzAmmo = this.playerZ - CONFIG.ARMORY_AMMO_BOX_POS.z;
+    const ammoDistSq = dxAmmo * dxAmmo + dzAmmo * dzAmmo;
+    if (ammoDistSq <= armoryRangeSq && ammoDistSq < bestDistSq) {
+      bestDistSq = ammoDistSq;
+      if (!hasAnyWeaponNeedingAmmo(this.state)) {
+        best = {
+          prompt: 'All Owned Weapon Ammo Full',
+          itemName: 'Ammo Full',
+          cost: null,
+          affordable: true,
+          kind: 'ammo_box',
+        };
+      } else {
+        best = {
+          prompt: `[F] Refill All Ammo — ${CONFIG.AMMO_BOX_COST} Doubloons`,
+          itemName: 'Ammo Refill',
+          cost: CONFIG.AMMO_BOX_COST,
+          affordable: this.state.doubloons >= CONFIG.AMMO_BOX_COST,
+          kind: 'ammo_box',
+        };
+      }
+    }
+
+    // Mystery Box (950 Doubloons)
+    const dxBox = this.playerX - CONFIG.ARMORY_MYSTERY_BOX_POS.x;
+    const dzBox = this.playerZ - CONFIG.ARMORY_MYSTERY_BOX_POS.z;
+    const boxDistSq = dxBox * dxBox + dzBox * dzBox;
+    const boxRangeSq = (CONFIG.ARMORY_INTERACT_RANGE + 0.35) * (CONFIG.ARMORY_INTERACT_RANGE + 0.35);
+    if (boxDistSq <= boxRangeSq && boxDistSq < bestDistSq) {
+      bestDistSq = boxDistSq;
+      if (this.state.mysteryBox.state === 'idle') {
+        best = {
+          prompt: `[F] Spin Mystery Box — ${CONFIG.MYSTERY_BOX_COST} Doubloons`,
+          itemName: 'Mystery Box',
+          cost: CONFIG.MYSTERY_BOX_COST,
+          affordable: this.state.doubloons >= CONFIG.MYSTERY_BOX_COST,
+          kind: 'mystery_box',
+        };
+      } else if (this.state.mysteryBox.state === 'spinning') {
+        best = {
+          prompt: 'Mystery Box Spinning...',
+          itemName: 'Spinning...',
+          cost: null,
+          affordable: false,
+          kind: 'mystery_box',
+        };
+      } else {
+        const rolledName = WEAPONS[this.state.mysteryBox.rolledWeaponId].name;
+        best = {
+          prompt: `[F] Take ${rolledName}`,
+          itemName: rolledName,
+          cost: null,
+          affordable: true,
+          kind: 'mystery_box',
+        };
+      }
+    }
+
+    // Frag Grenade & Claymore Station
+    const dxFrag = this.playerX - CONFIG.ARMORY_FRAG_SLOT_POS.x;
+    const dzFrag = this.playerZ - CONFIG.ARMORY_FRAG_SLOT_POS.z;
+    const fragDistSq = dxFrag * dxFrag + dzFrag * dzFrag;
+    if (fragDistSq <= armoryRangeSq && fragDistSq < bestDistSq) {
+      bestDistSq = fragDistSq;
+      if (this.state.grenades >= CONFIG.GRENADE_MAX_COUNT) {
+        best = {
+          prompt: `Frag Grenades Full (${CONFIG.GRENADE_MAX_COUNT}/${CONFIG.GRENADE_MAX_COUNT})`,
+          itemName: 'Frags Full',
+          cost: null,
+          affordable: true,
+          kind: 'grenade_pack',
+        };
+      } else {
+        best = {
+          prompt: `[F] Buy Frag Grenades (${CONFIG.GRENADE_MAX_COUNT}) — ${CONFIG.GRENADE_BUY_COST} Doubloons`,
+          itemName: 'Frag Pack',
+          cost: CONFIG.GRENADE_BUY_COST,
+          affordable: this.state.doubloons >= CONFIG.GRENADE_BUY_COST,
+          kind: 'grenade_pack',
+        };
+      }
+    }
+
+    const dxClay = this.playerX - CONFIG.ARMORY_CLAYMORE_SLOT_POS.x;
+    const dzClay = this.playerZ - CONFIG.ARMORY_CLAYMORE_SLOT_POS.z;
+    const clayDistSq = dxClay * dxClay + dzClay * dzClay;
+    if (clayDistSq <= armoryRangeSq && clayDistSq < bestDistSq) {
+      bestDistSq = clayDistSq;
+      if (this.state.claymores >= CONFIG.CLAYMORE_MAX_COUNT) {
+        best = {
+          prompt: `Claymore Mines Full (${CONFIG.CLAYMORE_MAX_COUNT}/${CONFIG.CLAYMORE_MAX_COUNT})`,
+          itemName: 'Claymores Full',
+          cost: null,
+          affordable: true,
+          kind: 'claymore_pack',
+        };
+      } else {
+        best = {
+          prompt: `[F] Buy Claymore Mines (${CONFIG.CLAYMORE_MAX_COUNT}) — ${CONFIG.CLAYMORE_BUY_COST} Doubloons`,
+          itemName: 'Claymore Pack',
+          cost: CONFIG.CLAYMORE_BUY_COST,
+          affordable: this.state.doubloons >= CONFIG.CLAYMORE_BUY_COST,
+          kind: 'claymore_pack',
+        };
+      }
+    }
+
+    return best;
   }
 
   private tryContextInteract(): void {
     const ctx = this.getContextualPrompt();
     if (!ctx.kind) return;
 
-    if (ctx.kind === 'wallbuy') {
+    if (ctx.kind === 'door' && ctx.doorIndex !== undefined) {
+      const res = tryOpenArmoryDoor(this.state, ctx.doorIndex);
+      if (res === 'opened') {
+        const door = this.armory.doors[ctx.doorIndex];
+        this.armory.syncPurchasedDoors(this.state.armoryDoorsOpen);
+        this.audio.playDoorOpen();
+        if (door) {
+          this.pools.spawnSparks(door.x, 1.35, door.z, 16, CONFIG.COLORS.GOLD_DOUBLOON);
+        }
+        this.pushHudSnapshot();
+      }
+    } else if (ctx.kind === 'mystery_box') {
+      if (this.state.mysteryBox.state === 'idle') {
+        const res = trySpinMysteryBox(this.state);
+        if (res === 'spun') {
+          this.mysteryBoxSpinVisTimer = 0;
+          this.audio.playMysteryBoxJingle();
+          this.pools.spawnSparks(
+            CONFIG.ARMORY_MYSTERY_BOX_POS.x,
+            1.15,
+            CONFIG.ARMORY_MYSTERY_BOX_POS.z,
+            16,
+            CONFIG.COLORS.CURSED_EMERALD
+          );
+          this.pushHudSnapshot();
+        }
+      } else if (this.state.mysteryBox.state === 'ready') {
+        const res = tryTakeMysteryBoxWeapon(this.state);
+        if (res !== 'not_ready') {
+          this.switchToWeaponVisual(this.state.activeWeapon);
+          this.audio.playPurchase();
+          this.pools.spawnSparks(
+            CONFIG.ARMORY_MYSTERY_BOX_POS.x,
+            1.25,
+            CONFIG.ARMORY_MYSTERY_BOX_POS.z,
+            18,
+            WEAPONS[this.state.activeWeapon].tracerColor
+          );
+          this.pushHudSnapshot();
+        }
+      }
+    } else if (ctx.kind === 'grenade_pack') {
+      if (tryBuyGrenadePack(this.state) === 'bought') {
+        this.audio.playPurchase();
+        this.pools.spawnSparks(
+          CONFIG.ARMORY_FRAG_SLOT_POS.x,
+          1.15,
+          CONFIG.ARMORY_FRAG_SLOT_POS.z,
+          12,
+          0x4c9e52
+        );
+        this.pushHudSnapshot();
+      }
+    } else if (ctx.kind === 'claymore_pack') {
+      if (tryBuyClaymorePack(this.state) === 'bought') {
+        this.audio.playPurchase();
+        this.pools.spawnSparks(
+          CONFIG.ARMORY_CLAYMORE_SLOT_POS.x,
+          1.15,
+          CONFIG.ARMORY_CLAYMORE_SLOT_POS.z,
+          12,
+          CONFIG.COLORS.CURSED_EMERALD
+        );
+        this.pushHudSnapshot();
+      }
+    } else if (ctx.kind === 'armory_weapon' && ctx.weaponId) {
+      const res = tryBuyArmoryWeapon(this.state, ctx.weaponId);
+      if (res === 'bought') {
+        this.switchToWeaponVisual(ctx.weaponId);
+        this.audio.playPurchase();
+        const pos =
+          ctx.weaponId === 'rifle'
+            ? CONFIG.ARMORY_RIFLE_POS
+            : ctx.weaponId === 'shotgun'
+            ? CONFIG.ARMORY_SHOTGUN_POS
+            : CONFIG.ARMORY_SNIPER_POS;
+        this.pools.spawnSparks(pos.x, pos.y, pos.z, 12, WEAPONS[ctx.weaponId].tracerColor);
+        this.pushHudSnapshot();
+      } else if (res === 'already' && this.state.activeWeapon !== ctx.weaponId) {
+        this.switchWeapon(ctx.weaponId);
+      }
+    } else if (ctx.kind === 'ammo_box') {
+      const res = tryBuyAmmoBox(this.state);
+      if (res === 'refilled') {
+        this.audio.playPurchase();
+        this.pools.spawnSparks(
+          CONFIG.ARMORY_AMMO_BOX_POS.x,
+          1.0,
+          CONFIG.ARMORY_AMMO_BOX_POS.z,
+          14,
+          CONFIG.COLORS.CURSED_EMERALD
+        );
+        this.pushHudSnapshot();
+      }
+    } else if (ctx.kind === 'wallbuy') {
       const res = tryBuySmgOrAmmo(this.state);
       if (res === 'bought_smg' || res === 'bought_ammo') {
-        this.viewmodels.flintlock.root.visible = false;
-        this.viewmodels.smg.root.visible = true;
-        this.crosshairAds.setProfile(WEAPON_ADS_PROFILES.smg);
+        this.switchToWeaponVisual('smg');
         this.audio.playPurchase();
         this.pools.spawnSparks(
           CONFIG.WALL_BUY_POS.x + 1.0,
@@ -900,6 +1444,160 @@ export class GameEngine {
     }
   }
 
+  private applyRombieHit(
+    targetIndex: number,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    isHeadshot: boolean,
+    damage: number,
+    opts?: {
+      isMelee?: boolean;
+      awardHitPoints?: boolean;
+      knockbackX?: number;
+      knockbackZ?: number;
+    }
+  ): { hit: boolean; killed: boolean; reward: number } {
+    const entity = this.pools.rombies[targetIndex];
+    if (!entity || !entity.active || entity.isDying) {
+      return { hit: false, killed: false, reward: 0 };
+    }
+
+    const isMelee = opts?.isMelee === true;
+    const awardHitPoints = opts?.awardHitPoints !== false;
+
+    entity.hp -= damage;
+    this.ai.triggerHitReaction(
+      entity,
+      isHeadshot,
+      opts?.knockbackX ?? 0,
+      opts?.knockbackZ ?? 0
+    );
+
+    const killed = entity.hp <= 0;
+    const reward = killed
+      ? calculateHitReward(true, isHeadshot, isMelee)
+      : awardHitPoints
+      ? CONFIG.REWARD_HIT
+      : 0;
+
+    if (reward > 0) {
+      awardDoubloons(this.state, reward);
+      const popupKind: FloatingPointKind = killed
+        ? isMelee
+          ? 'melee_kill'
+          : isHeadshot
+          ? 'head_kill'
+          : 'body_kill'
+        : 'hit';
+      this.combatHud.spawnPointsPopup(reward, popupKind);
+    }
+
+    this.pools.spawnSparks(
+      hitX,
+      hitY,
+      hitZ,
+      isHeadshot && killed ? 16 : isHeadshot || killed ? 10 : 5,
+      isHeadshot || isMelee ? CONFIG.COLORS.GOLD_DOUBLOON : CONFIG.COLORS.CURSED_EMERALD
+    );
+
+    if (killed) {
+      this.pools.markRombieDying(entity, isHeadshot);
+      if (isHeadshot) {
+        // Extra crimson-gold head-pop burst at skull height
+        this.pools.spawnSparks(entity.x, 1.68, entity.z, 10, 0xff4d4d);
+      }
+      this.state.kills += 1;
+      this.state.waveKills += 1;
+      if (isHeadshot) this.state.headshots += 1;
+    }
+    return { hit: true, killed, reward };
+  }
+
+  private tryMeleeSlash(): void {
+    if (this.state.phase !== 'playing' || this.meleeCooldown > 0) return;
+
+    this.audio.unlock();
+    this.meleeCooldown = CONFIG.MELEE_COOLDOWN;
+    this.meleeAnimTimer = 0.24;
+    this.adsHeld = false;
+    this.audio.playMeleeSlash();
+
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+
+    const targetIdx = findMeleeCutlassTarget(
+      this.playerX,
+      this.playerZ,
+      fwdX,
+      fwdZ,
+      this.pools.rombies,
+      CONFIG.MELEE_RANGE,
+      CONFIG.MELEE_COS_HALF_ANGLE
+    );
+
+    if (targetIdx >= 0) {
+      const entity = this.pools.rombies[targetIdx];
+      // Subtle forward lunge feel toward target without clipping walls/doors/barricades
+      const dx = entity.x - this.playerX;
+      const dz = entity.z - this.playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.95) {
+        const lungeDist = Math.min(0.42, dist - 0.9);
+        const nx = dx / dist;
+        const nz = dz / dist;
+        resolveArenaMovement(
+          this.playerX + nx * lungeDist,
+          this.playerZ + nz * lungeDist,
+          CONFIG.PLAYER_RADIUS,
+          this.state.pierUnlocked,
+          undefined,
+          _pushScratch
+        );
+        this.barricades.resolveCircleCollision(
+          _pushScratch.x,
+          _pushScratch.z,
+          CONFIG.PLAYER_RADIUS,
+          _pushScratch
+        );
+        this.armory.resolveCircleCollision(
+          _pushScratch.x,
+          _pushScratch.z,
+          CONFIG.PLAYER_RADIUS,
+          false,
+          _pushScratch
+        );
+        this.playerX = _pushScratch.x;
+        this.playerZ = _pushScratch.z;
+      }
+
+      const res = this.applyRombieHit(
+        targetIdx,
+        entity.x,
+        1.25,
+        entity.z,
+        false,
+        CONFIG.MELEE_DAMAGE,
+        {
+          isMelee: true,
+          awardHitPoints: true,
+          knockbackX: fwdX * 4.2,
+          knockbackZ: fwdZ * 4.2,
+        }
+      );
+
+      if (res.hit) {
+        this.audio.playMeleeHit();
+        this.state.hitstopTimer = 0.04;
+        this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + 0.24);
+        this.state.hitmarkerTimer = 0.18;
+        this.state.hitmarkerKind = res.killed ? 'crit' : 'hit';
+        this.crosshairAds.triggerHitmarker(res.killed ? 'kill' : 'body');
+        this.pushHudSnapshot();
+      }
+    }
+  }
+
   private tryFireWeapon(): void {
     const spec = WEAPONS[this.state.activeWeapon];
     const ammo = this.state.weaponAmmo[this.state.activeWeapon];
@@ -916,116 +1614,245 @@ export class GameEngine {
 
     ammo.mag -= 1;
     this.state.fireCooldown = 1 / spec.fireRate;
-    this.recoilOffset = Math.min(0.16, this.recoilOffset + spec.recoilKick);
-    this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + (spec.id === 'flintlock' ? 0.18 : 0.09));
-    this.crosshairAds.onWeaponFire(spec.id === 'flintlock' ? 1.15 : 0.75);
+    this.recoilOffset = Math.min(0.18, this.recoilOffset + spec.recoilKick);
+
+    // Subtle tactile camera recoil kick + spring recovery
+    const adsRecoilScale = this.state.isAds ? 0.62 : 1.0;
+    this.camRecoilPitchVel += spec.recoilKick * 3.1 * adsRecoilScale;
+    this.camRecoilYaw += (Math.random() - 0.5) * spec.recoilKick * 0.28 * adsRecoilScale;
+
+    const traumaKick =
+      spec.id === 'sniper' || spec.id === 'shotgun' || spec.id === 'lavalauncher'
+        ? 0.28
+        : spec.id === 'flintlock' || spec.id === 'raygun'
+        ? 0.18
+        : 0.09;
+    this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + traumaKick);
+    this.crosshairAds.onWeaponFire(spec.semiAuto ? 1.2 : 0.78, spec.fovPunch ?? 0);
     this.muzzleFlashTimer = 0.045;
     this.viewmodels[this.state.activeWeapon].muzzleFlash.visible = true;
     this.audio.playGunshot(spec.id);
 
-    // Raycast from camera center with slight ADS/hip spread
     const spread = this.state.isAds ? spec.spreadAds : spec.spreadHip;
-    _rayOrigin.copy(this.camera.position);
-    _rayDir.set(
-      (Math.random() - 0.5) * spread * 2,
-      (Math.random() - 0.5) * spread * 2,
-      -1
-    );
-    _camEuler.set(this.pitch, this.yaw, 0, 'YXZ');
-    _rayDir.applyEuler(_camEuler).normalize();
+    const pellets = spec.pellets ?? 1;
+    const pierceCount = spec.pierceCount ?? 1;
+    const maxNonLethalTicks =
+      spec.id === 'shotgun' ? CONFIG.SHOTGUN_MAX_HIT_POINT_TICKS : pellets * pierceCount;
+    const knockbackMag = spec.knockback ?? 0;
 
-    _raycaster.set(_rayOrigin, _rayDir);
-    _raycaster.near = 0.1;
-    _raycaster.far = spec.range;
-
-    // 1. Check arena obstacle occlusion (skip debris gate mesh when pier unlocked)
-    let wallDist = spec.range;
-    const wallHits = _raycaster.intersectObjects(this.arena.collidableMeshes, false);
-    for (let i = 0; i < wallHits.length; i++) {
-      const hitObj = wallHits[i].object;
-      if (!this.arena.debrisGateGroup.visible && hitObj.parent === this.arena.debrisGateGroup) {
-        continue;
-      }
-      wallDist = wallHits[i].distance;
-      break;
-    }
-
-    // 2. Check zero-allocation analytical capsule + head sphere Rombie hitboxes
-    let endPointX = _rayOrigin.x + _rayDir.x * wallDist;
-    let endPointY = _rayOrigin.y + _rayDir.y * wallDist;
-    let endPointZ = _rayOrigin.z + _rayDir.z * wallDist;
-
-    let hitRombie = false;
-    const didHit = raycastRombies(
-      _rayOrigin,
-      _rayDir,
-      this.pools.hitboxTargets,
-      this.pools.hitboxTargets.length,
-      wallDist,
-      _hitResult
-    );
-
-    if (didHit) {
-      endPointX = _hitResult.hitX;
-      endPointY = _hitResult.hitY;
-      endPointZ = _hitResult.hitZ;
-
-      const entity = this.pools.rombies[_hitResult.targetIndex];
-      if (entity && entity.active && !entity.isDying) {
-        hitRombie = true;
-        const isHeadshot = _hitResult.zone === 'head';
-        const dmg = calculateShotDamage(spec.damage, isHeadshot);
-        entity.hp -= dmg;
-        this.ai.triggerHitReaction(entity, isHeadshot);
-
-        const killed = entity.hp <= 0;
-        const reward = calculateHitReward(killed, isHeadshot);
-        awardDoubloons(this.state, reward);
-
-        this.state.hitmarkerTimer = 0.16;
-        this.state.hitmarkerKind = isHeadshot || killed ? 'crit' : 'hit';
-        this.crosshairAds.triggerHitmarker(killed ? 'kill' : isHeadshot ? 'head' : 'body');
-
-        if (isHeadshot) {
-          this.audio.playHeadshotDing();
-          this.state.hitstopTimer = 0.032;
-        } else {
-          this.audio.playBodyHit();
-        }
-
-        this.pools.spawnSparks(
-          endPointX,
-          endPointY,
-          endPointZ,
-          isHeadshot || killed ? 10 : 5,
-          isHeadshot ? CONFIG.COLORS.GOLD_DOUBLOON : CONFIG.COLORS.CURSED_EMERALD
-        );
-
-        if (killed) {
-          this.pools.markRombieDying(entity);
-          this.state.kills += 1;
-          this.state.waveKills += 1;
-          if (isHeadshot) this.state.headshots += 1;
-        }
-      }
-    }
-
-    if (!hitRombie && wallDist < spec.range) {
-      this.pools.spawnSparks(endPointX, endPointY, endPointZ, 4, 0xd9c298);
-    }
-
-    // Spawn bullet tracer from muzzle world position to impact point
     const activeRig = this.viewmodels[this.state.activeWeapon];
     activeRig.muzzleFlash.getWorldPosition(_muzzleWorld);
-    this.pools.spawnTracer(
-      _muzzleWorld.x,
-      _muzzleWorld.y,
-      _muzzleWorld.z,
-      endPointX,
-      endPointY,
-      endPointZ,
-      spec.tracerColor
-    );
+    _camEuler.set(this.pitch + this.camRecoilPitch, this.yaw + this.camRecoilYaw, 0, 'YXZ');
+
+    // Magma Mortar fires an arcing molten shell that spawns a damaging lava pool on impact
+    if (spec.isLavaLauncher) {
+      _rayDir
+        .set(
+          (Math.random() - 0.5) * spread * 2,
+          (Math.random() - 0.5) * spread * 2,
+          -1
+        )
+        .applyEuler(_camEuler)
+        .normalize();
+      const projSpeed = 21.0;
+      this.pools.spawnLavaProjectile(
+        _muzzleWorld.x,
+        _muzzleWorld.y,
+        _muzzleWorld.z,
+        _rayDir.x * projSpeed,
+        _rayDir.y * projSpeed + 3.2,
+        _rayDir.z * projSpeed
+      );
+      if (ammo.mag === 0) {
+        if (startWeaponReload(this.state)) {
+          this.audio.playReloadClick();
+        }
+      }
+      this.pushHudSnapshot();
+      return;
+    }
+
+    let anyHit = false;
+    let anyKill = false;
+    let anyHeadshot = false;
+    let nonLethalTicksUsed = 0;
+
+    for (let p = 0; p < pellets; p++) {
+      _rayOrigin.copy(this.camera.position);
+      _rayDir
+        .set(
+          (Math.random() - 0.5) * spread * 2,
+          (Math.random() - 0.5) * spread * 2,
+          -1
+        )
+        .applyEuler(_camEuler)
+        .normalize();
+
+      // 1. Zero-GC analytical ballistic occlusion (honors Armory firing windows + open/broken doors)
+      let wallDist = raycastArenaObstacles(
+        _rayOrigin,
+        _rayDir,
+        spec.range,
+        this.state.pierUnlocked
+      );
+      wallDist = raycastArmoryDoors(_rayOrigin, _rayDir, wallDist, this.armory.doors);
+
+      let endPointX = _rayOrigin.x + _rayDir.x * wallDist;
+      let endPointY = _rayOrigin.y + _rayDir.y * wallDist;
+      let endPointZ = _rayOrigin.z + _rayDir.z * wallDist;
+      let pelletHitRombie = false;
+      let primaryHitIndex = -1;
+
+      if (pierceCount > 1) {
+        const count = raycastRombiesPiercing(
+          _rayOrigin,
+          _rayDir,
+          this.pools.hitboxTargets,
+          this.pools.hitboxTargets.length,
+          wallDist,
+          pierceCount,
+          _pierceResults
+        );
+        for (let h = 0; h < count; h++) {
+          const hr = _pierceResults[h];
+          const isHeadshot = hr.zone === 'head';
+          const dmg = calculateShotDamage(spec.damage, isHeadshot, spec.headshotMultiplier);
+          const kbScale = knockbackMag > 0 ? knockbackMag / pellets : 0;
+          const res = this.applyRombieHit(
+            hr.targetIndex,
+            hr.hitX,
+            hr.hitY,
+            hr.hitZ,
+            isHeadshot,
+            dmg,
+            {
+              awardHitPoints: nonLethalTicksUsed < maxNonLethalTicks,
+              knockbackX: _rayDir.x * kbScale,
+              knockbackZ: _rayDir.z * kbScale,
+            }
+          );
+          if (res.hit) {
+            const econ = computeShotPelletReward(
+              res.killed,
+              isHeadshot,
+              nonLethalTicksUsed,
+              maxNonLethalTicks
+            );
+            nonLethalTicksUsed = econ.nextTicksUsed;
+            pelletHitRombie = true;
+            anyHit = true;
+            if (isHeadshot) anyHeadshot = true;
+            if (res.killed) anyKill = true;
+          }
+        }
+      } else {
+        const didHit = raycastRombies(
+          _rayOrigin,
+          _rayDir,
+          this.pools.hitboxTargets,
+          this.pools.hitboxTargets.length,
+          wallDist,
+          _hitResult
+        );
+        if (didHit) {
+          primaryHitIndex = _hitResult.targetIndex;
+          endPointX = _hitResult.hitX;
+          endPointY = _hitResult.hitY;
+          endPointZ = _hitResult.hitZ;
+          const isHeadshot = _hitResult.zone === 'head';
+          const dmg = calculateShotDamage(spec.damage, isHeadshot, spec.headshotMultiplier);
+          // Close-range shotgun knockback falls off smoothly with distance
+          const closeScale =
+            knockbackMag > 0 ? Math.max(0.25, 1 - _hitResult.distance / 14) * (knockbackMag / Math.sqrt(pellets)) : 0;
+          const res = this.applyRombieHit(
+            _hitResult.targetIndex,
+            _hitResult.hitX,
+            _hitResult.hitY,
+            _hitResult.hitZ,
+            isHeadshot,
+            dmg,
+            {
+              awardHitPoints: nonLethalTicksUsed < maxNonLethalTicks,
+              knockbackX: _rayDir.x * closeScale,
+              knockbackZ: _rayDir.z * closeScale,
+            }
+          );
+          if (res.hit) {
+            const econ = computeShotPelletReward(
+              res.killed,
+              isHeadshot,
+              nonLethalTicksUsed,
+              maxNonLethalTicks
+            );
+            nonLethalTicksUsed = econ.nextTicksUsed;
+            pelletHitRombie = true;
+            anyHit = true;
+            if (isHeadshot) anyHeadshot = true;
+            if (res.killed) anyKill = true;
+          }
+        }
+      }
+
+      // Splash AoE (Aether Ray Gun plasma burst at impact point)
+      if (spec.splashRadius && spec.splashDamage && (pelletHitRombie || wallDist < spec.range)) {
+        const sr = spec.splashRadius;
+        const sd = spec.splashDamage;
+        this.pools.spawnSparks(endPointX, endPointY, endPointZ, 9, spec.tracerColor);
+        const rombies = this.pools.rombies;
+        for (let i = 0; i < rombies.length; i++) {
+          if (i === primaryHitIndex) continue;
+          const r = rombies[i];
+          if (!r.active || r.isDying) continue;
+          const dx = r.x - endPointX;
+          const dz = r.z - endPointZ;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > sr * sr) continue;
+          const dist = Math.sqrt(dSq);
+          const falloff = 1 - 0.5 * (dist / sr);
+          const splashRes = this.applyRombieHit(
+            r.index,
+            r.x,
+            1.1,
+            r.z,
+            false,
+            Math.round(sd * falloff),
+            {
+              awardHitPoints: false,
+              knockbackX: dist > 0.01 ? (dx / dist) * 2.2 : 0,
+              knockbackZ: dist > 0.01 ? (dz / dist) * 2.2 : 0,
+            }
+          );
+          if (splashRes.hit) {
+            anyHit = true;
+            if (splashRes.killed) anyKill = true;
+          }
+        }
+      } else if (!pelletHitRombie && wallDist < spec.range) {
+        this.pools.spawnSparks(endPointX, endPointY, endPointZ, 3, 0xd9c298);
+      }
+
+      this.pools.spawnTracer(
+        _muzzleWorld.x,
+        _muzzleWorld.y,
+        _muzzleWorld.z,
+        endPointX,
+        endPointY,
+        endPointZ,
+        spec.tracerColor
+      );
+    }
+
+    if (anyHit) {
+      this.state.hitmarkerTimer = 0.16;
+      this.state.hitmarkerKind = anyKill || anyHeadshot ? 'crit' : 'hit';
+      this.crosshairAds.triggerHitmarker(anyKill ? 'kill' : anyHeadshot ? 'head' : 'body');
+      if (anyHeadshot) {
+        this.audio.playHeadshotDing();
+        this.state.hitstopTimer = 0.032;
+      } else {
+        this.audio.playBodyHit();
+      }
+    }
 
     if (ammo.mag === 0) {
       if (startWeaponReload(this.state)) {
@@ -1033,6 +1860,107 @@ export class GameEngine {
       }
     }
     this.pushHudSnapshot();
+  }
+
+  private applyExplosionDamage(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    maxDamage: number,
+    sparkColor: number,
+    knockbackScale: number
+  ): void {
+    this.pools.spawnSparks(x, Math.max(0.35, y), z, 20, sparkColor);
+    this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + 0.42);
+    let anyHit = false;
+    let anyKill = false;
+    const rombies = this.pools.rombies;
+    const rSqMax = radius * radius;
+    for (let i = 0; i < rombies.length; i++) {
+      const r = rombies[i];
+      if (!r.active || r.isDying) continue;
+      const dx = r.x - x;
+      const dy = (1.0 - y) * 0.55;
+      const dz = r.z - z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq > rSqMax) continue;
+      const dist = Math.sqrt(dSq);
+      const falloff = 1 - 0.62 * (dist / radius);
+      const pDist = Math.hypot(dx, dz) || 1;
+      const res = this.applyRombieHit(
+        r.index,
+        r.x,
+        1.15,
+        r.z,
+        false,
+        Math.round(maxDamage * falloff),
+        {
+          awardHitPoints: false,
+          knockbackX: (dx / pDist) * knockbackScale,
+          knockbackZ: (dz / pDist) * knockbackScale,
+        }
+      );
+      if (res.hit) {
+        anyHit = true;
+        if (res.killed) anyKill = true;
+      }
+    }
+    if (anyHit) {
+      this.state.hitmarkerTimer = 0.2;
+      this.state.hitmarkerKind = anyKill ? 'crit' : 'hit';
+      this.crosshairAds.triggerHitmarker(anyKill ? 'kill' : 'body');
+    }
+  }
+
+  private applyDirectionalExplosion(
+    x: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    range: number,
+    maxDamage: number
+  ): void {
+    this.pools.spawnSparks(x + dirX * 0.85, 0.55, z + dirZ * 0.85, 18, 0xff8c2a);
+    this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + 0.36);
+    let anyHit = false;
+    let anyKill = false;
+    const rombies = this.pools.rombies;
+    const rangeSq = range * range;
+    for (let i = 0; i < rombies.length; i++) {
+      const r = rombies[i];
+      if (!r.active || r.isDying) continue;
+      const dx = r.x - x;
+      const dz = r.z - z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > rangeSq) continue;
+      const dist = Math.sqrt(dSq) || 1;
+      const dot = (dx * dirX + dz * dirZ) / dist;
+      if (dist > 1.1 && dot < CONFIG.CLAYMORE_TRIGGER_COS * 0.65) continue;
+      const falloff = 1 - 0.45 * (dist / range);
+      const res = this.applyRombieHit(
+        r.index,
+        r.x,
+        1.1,
+        r.z,
+        false,
+        Math.round(maxDamage * falloff),
+        {
+          awardHitPoints: false,
+          knockbackX: dirX * 7.5,
+          knockbackZ: dirZ * 7.5,
+        }
+      );
+      if (res.hit) {
+        anyHit = true;
+        if (res.killed) anyKill = true;
+      }
+    }
+    if (anyHit) {
+      this.state.hitmarkerTimer = 0.2;
+      this.state.hitmarkerKind = anyKill ? 'crit' : 'hit';
+      this.crosshairAds.triggerHitmarker(anyKill ? 'kill' : 'body');
+    }
   }
 
   private scheduleNextFrame(): void {
@@ -1138,8 +2066,9 @@ export class GameEngine {
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
       if (this.muzzleFlashTimer <= 0) {
-        this.viewmodels.flintlock.muzzleFlash.visible = false;
-        this.viewmodels.smg.muzzleFlash.visible = false;
+        for (const w of ALL_WEAPONS) {
+          this.viewmodels[w].muzzleFlash.visible = false;
+        }
       }
     }
 
@@ -1207,6 +2136,13 @@ export class GameEngine {
       CONFIG.PLAYER_RADIUS,
       _pushScratch
     );
+    this.armory.resolveCircleCollision(
+      _pushScratch.x,
+      _pushScratch.z,
+      CONFIG.PLAYER_RADIUS,
+      false,
+      _pushScratch
+    );
     this.playerX = _pushScratch.x;
     this.playerZ = _pushScratch.z;
 
@@ -1233,16 +2169,18 @@ export class GameEngine {
       }
     }
 
-    // Health slow regen out of danger
-    if (this.state.hpRegenTimer > 0) {
-      this.state.hpRegenTimer = Math.max(0, this.state.hpRegenTimer - simDt);
-    } else if (this.state.hp < this.state.maxHp) {
-      this.state.hp = Math.min(this.state.maxHp, this.state.hp + CONFIG.PLAYER_HP_REGEN_PER_SEC * simDt);
-    }
+    // Passive classic CoD Zombies health regen (delay + smooth recovery to current maxHp)
+    stepPlayerHealthRegen(this.state, simDt);
 
-    // 3. Weapon Cooldown, Reload & Firing
+    // 3. Weapon Cooldown, Quick-Melee Timer, Reload & Firing
     if (this.state.fireCooldown > 0) {
       this.state.fireCooldown = Math.max(0, this.state.fireCooldown - dt);
+    }
+    if (this.meleeCooldown > 0) {
+      this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+    }
+    if (this.meleeAnimTimer > 0) {
+      this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
     }
     if (this.state.isReloading) {
       this.state.reloadTimer -= dt;
@@ -1260,11 +2198,11 @@ export class GameEngine {
         this.touchFireJustPressed;
     this.mouseFireJustPressed = false;
     this.touchFireJustPressed = false;
-    if (wantsFire) {
+    if (wantsFire && this.meleeAnimTimer <= 0.04) {
       this.tryFireWeapon();
     }
 
-    // 4. Camera ADS Zoom, Dynamic Crosshair & Viewmodel Sway
+    // 4. Camera ADS Zoom, Spring-Damped Recoil Recovery, Dynamic Crosshair & Viewmodel Sway
     this.crosshairAds.setAdsHeld(this.state.isAds);
     this.crosshairAds.update(
       dt,
@@ -1273,6 +2211,16 @@ export class GameEngine {
       isMoving ? Math.min(1, moveLen) : 0,
       wantsSprint
     );
+
+    // Critically damped spring recovery for camera recoil pitch & yaw
+    const recoilForce = -this.camRecoilPitch * 190 - this.camRecoilPitchVel * 22;
+    this.camRecoilPitchVel += recoilForce * dt;
+    this.camRecoilPitch += this.camRecoilPitchVel * dt;
+    if (Math.abs(this.camRecoilPitch) < 0.0001 && Math.abs(this.camRecoilPitchVel) < 0.0005) {
+      this.camRecoilPitch = 0;
+      this.camRecoilPitchVel = 0;
+    }
+    this.camRecoilYaw *= Math.exp(-16 * dt);
 
     const shake = this.state.cameraTrauma * this.state.cameraTrauma;
     const shakePitch = shake * (Math.random() - 0.5) * 0.045;
@@ -1284,22 +2232,101 @@ export class GameEngine {
     const headBob = isMoving && this.playerGrounded ? Math.sin(this.walkBobPhase * 2) * 0.032 : 0;
 
     this.camera.position.set(this.playerX, this.playerY + headBob, this.playerZ);
-    this.camera.rotation.set(this.pitch + shakePitch, this.yaw + shakeYaw, 0, 'YXZ');
+    this.camera.rotation.set(
+      THREE.MathUtils.clamp(this.pitch + this.camRecoilPitch + shakePitch, -Math.PI * 0.48, Math.PI * 0.48),
+      this.yaw + this.camRecoilYaw + shakeYaw,
+      0,
+      'YXZ'
+    );
 
-    // Subtle walk bob & reload dip layered cleanly over spring-damped ADS viewmodel pose
+    // Subtle figure-8 walk sway, sprint cant, cutlass melee slash & reload dip over ADS pose
     this.recoilOffset = THREE.MathUtils.damp(this.recoilOffset, 0, 18, dt);
+    this.sprintCantAlpha = THREE.MathUtils.damp(this.sprintCantAlpha, wantsSprint ? 1 : 0, 11, dt);
     const adsAlpha = this.crosshairAds.getAdsAlpha();
     if (isMoving && !this.state.isReloading) {
-      this.weaponPivot.position.y += Math.sin(this.walkBobPhase * 2) * 0.008 * (1 - adsAlpha * 0.7);
+      const swayScale = 1 - adsAlpha * 0.72;
+      this.weaponPivot.position.x += Math.cos(this.walkBobPhase) * 0.0085 * swayScale;
+      this.weaponPivot.position.y += Math.sin(this.walkBobPhase * 2) * 0.0085 * swayScale;
     }
-    if (this.state.isReloading) {
+    if (this.sprintCantAlpha > 0.005) {
+      this.weaponPivot.position.x -= this.sprintCantAlpha * 0.035;
+      this.weaponPivot.position.y -= this.sprintCantAlpha * 0.03;
+      this.weaponPivot.rotation.y += this.sprintCantAlpha * 0.34;
+      this.weaponPivot.rotation.z += this.sprintCantAlpha * 0.2;
+    }
+    if (this.meleeAnimTimer > 0) {
+      const p = 1 - this.meleeAnimTimer / 0.24;
+      const slashArc = Math.sin(p * Math.PI);
+      this.weaponPivot.position.x -= slashArc * 0.22;
+      this.weaponPivot.position.y -= slashArc * 0.06;
+      this.weaponPivot.position.z -= slashArc * 0.14;
+      this.weaponPivot.rotation.x -= slashArc * 0.55;
+      this.weaponPivot.rotation.y += slashArc * 0.95;
+      this.weaponPivot.rotation.z += slashArc * 0.75;
+    } else if (this.state.isReloading) {
       this.weaponPivot.position.y -= 0.12;
       this.weaponPivot.rotation.x -= 0.45;
     } else if (this.recoilOffset > 0.001) {
       this.weaponPivot.position.z += this.recoilOffset * 0.35;
     }
 
-    // 5. Sandbag Barricades, High Tide Wave Spawner & AI Update
+    // 5. Sandbag Barricades, Mystery Box, Grenades/Claymores/Lava, High Tide Spawner & AI
+    this.updateMysteryBoxVisuals(simDt);
+
+    this.pools.updateGrenades(simDt, this.armory.doors, this.state.pierUnlocked, (gx, gy, gz) => {
+      this.audio.playExplosion();
+      this.applyExplosionDamage(
+        gx,
+        gy,
+        gz,
+        CONFIG.GRENADE_BLAST_RADIUS,
+        CONFIG.GRENADE_BLAST_DAMAGE,
+        0xff8822,
+        7.5
+      );
+    });
+
+    this.pools.updateClaymores(simDt, (cx, cz, dirX, dirZ) => {
+      this.audio.playClaymoreClick();
+      this.audio.playExplosion();
+      this.applyDirectionalExplosion(
+        cx,
+        cz,
+        dirX,
+        dirZ,
+        CONFIG.CLAYMORE_BLAST_RANGE,
+        CONFIG.CLAYMORE_BLAST_DAMAGE
+      );
+    });
+
+    this.pools.updateLavaProjectiles(simDt, this.armory.doors, this.state.pierUnlocked, (lx, ly, lz) => {
+      this.audio.playExplosion();
+      this.applyExplosionDamage(
+        lx,
+        ly,
+        lz,
+        CONFIG.LAVA_BLAST_RADIUS,
+        CONFIG.LAVA_DIRECT_DAMAGE,
+        CONFIG.COLORS.LAVA_ORANGE,
+        5.2
+      );
+      this.pools.spawnLavaPool(lx, lz);
+    });
+
+    this.pools.updateLavaPools(simDt, (px, pz, rad, dmg) => {
+      const rSqMax = rad * rad;
+      const rombies = this.pools.rombies;
+      for (let i = 0; i < rombies.length; i++) {
+        const r = rombies[i];
+        if (!r.active || r.isDying) continue;
+        const dx = r.x - px;
+        const dz = r.z - pz;
+        if (dx * dx + dz * dz <= rSqMax) {
+          this.applyRombieHit(r.index, r.x, 0.35, r.z, false, dmg, { awardHitPoints: false });
+        }
+      }
+    });
+
     this.barricades.update(
       dt,
       this.camera,
@@ -1312,7 +2339,17 @@ export class GameEngine {
       this.state.pierUnlocked
     );
 
-    this.updateWavesAndSpawns(simDt);
+    this.armory.update(
+      simDt,
+      this.camera,
+      this.playerX,
+      this.playerZ,
+      this.pools.rombies
+    );
+
+    let activeLivingCount = this.pools.getActiveLivingCount();
+    activeLivingCount = this.updateWavesAndSpawns(simDt, activeLivingCount);
+
     this.ai.update(
       simDt,
       this.pools,
@@ -1321,16 +2358,18 @@ export class GameEngine {
       this.state.pierUnlocked,
       this.elapsedTime,
       this.barricades,
+      this.armory,
       {
-        onPlayerHit: (dmg) => {
+        onPlayerHit: (dmg, attackerX, attackerZ) => {
           const dead = applyDamageToPlayer(this.state, dmg);
+          this.combatHud.triggerDamageIndicator(attackerX, attackerZ);
           this.audio.playPlayerHurt();
           if (dead) {
             this.saveBestWave(this.state.bestWave);
             this.exitPointerLockSafe();
             this.syncBodyState();
           }
-          this.pushHudSnapshot();
+          this.pushHudSnapshot(activeLivingCount);
         },
         onRombieWindup: () => {
           this.audio.playRombieWindup();
@@ -1348,29 +2387,95 @@ export class GameEngine {
             broken ? 0x8f7954 : 0xcfb98f
           );
           if (broken) {
-            this.pushHudSnapshot();
+            this.pushHudSnapshot(activeLivingCount);
+          }
+        },
+        onDoorHit: (broken, dx, dz) => {
+          this.audio.playBodyHit();
+          this.pools.spawnSparks(
+            dx,
+            1.2,
+            dz,
+            broken ? 18 : 5,
+            broken ? 0xff7b42 : 0xc89e64
+          );
+          if (broken) {
+            this.pushHudSnapshot(activeLivingCount);
           }
         },
       }
     );
 
-    // 6. Optional [H] Hitbox Debug Wireframes + Pooled Tracers & Sparks
+    // 6. Imperative Zero-Churn Combat HUD (Floating Points, Directional Damage Arcs & Vignette)
+    this.combatHud.update(
+      dt,
+      this.playerX,
+      this.playerZ,
+      this.yaw,
+      this.state.hp,
+      this.state.maxHp,
+      this.state.damageFlash,
+      this.elapsedTime
+    );
+
+    // 7. Optional [H] Hitbox Debug Wireframes + Pooled Tracers & Sparks
     this.hitboxDebug.sync(this.pools.hitboxTargets, this.pools.hitboxTargets.length);
     this.pools.updateEffects(dt);
 
-    // 7. Throttled HUD React sync (<= 12 Hz)
+    // 8. Throttled HUD React sync (<= 12 Hz)
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.085) {
       this.hudSyncTimer = 0;
+      this.pushHudSnapshot(activeLivingCount);
+    }
+  }
+
+  private updateMysteryBoxVisuals(simDt: number): void {
+    const stateChanged = stepMysteryBox(this.state, simDt);
+    const mb = this.arena.mysteryBox;
+    const phase = this.state.mysteryBox.state;
+
+    const targetLidZ = phase === 'idle' ? 0 : Math.PI * 0.44;
+    mb.lidPivot.rotation.z = THREE.MathUtils.damp(mb.lidPivot.rotation.z, targetLidZ, 9, simDt);
+
+    if (phase === 'idle') {
+      mb.previewAnchor.visible = false;
+      mb.trimMat.color.setHex(CONFIG.COLORS.CURSED_EMERALD);
+      if (stateChanged) this.pushHudSnapshot();
+      return;
+    }
+
+    mb.previewAnchor.visible = true;
+    mb.previewAnchor.rotation.y += simDt * 3.0;
+    let shownWeapon: WeaponId = this.state.mysteryBox.rolledWeaponId;
+
+    if (phase === 'spinning') {
+      this.mysteryBoxSpinVisTimer += simDt;
+      if (this.mysteryBoxSpinVisTimer >= 0.11) {
+        this.mysteryBoxSpinVisTimer -= 0.11;
+        this.mysteryBoxVisIndex = (this.mysteryBoxVisIndex + 1) % MYSTERY_BOX_POOL.length;
+      }
+      shownWeapon = MYSTERY_BOX_POOL[this.mysteryBoxVisIndex];
+      mb.previewAnchor.position.y = 0.88 + Math.sin(this.elapsedTime * 10) * 0.06;
+      mb.trimMat.color.setHex(CONFIG.COLORS.GOLD_DOUBLOON);
+    } else {
+      mb.previewAnchor.position.y = 1.12 + Math.sin(this.elapsedTime * 4) * 0.08;
+      mb.trimMat.color.setHex(CONFIG.COLORS.CURSED_EMERALD);
+    }
+
+    for (const w of ALL_WEAPONS) {
+      mb.previewMeshes[w].visible = w === shownWeapon;
+    }
+    if (stateChanged) {
       this.pushHudSnapshot();
     }
   }
 
-  private updateWavesAndSpawns(simDt: number): void {
+  private updateWavesAndSpawns(simDt: number, activeLivingCount: number): number {
     const waveCfg = calculateWaveConfig(this.state.wave);
 
     // Advance to next High Tide round once wave cleared
-    if (this.state.waveKills >= this.state.waveTotalToSpawn && this.pools.getActiveLivingCount() === 0) {
+    if (this.state.waveKills >= this.state.waveTotalToSpawn && activeLivingCount === 0) {
       this.state.waveTransitionTimer += simDt;
       if (this.state.waveTransitionTimer >= 2.2) {
         this.state.wave += 1;
@@ -1383,15 +2488,15 @@ export class GameEngine {
         this.state.waveTransitionTimer = 0;
         this.state.waveBannerTimer = 2.6;
         this.audio.playFoghornRoundStart();
-        this.pushHudSnapshot();
+        this.pushHudSnapshot(activeLivingCount);
       }
-      return;
+      return activeLivingCount;
     }
 
-    if (this.state.waveSpawned >= this.state.waveTotalToSpawn) return;
+    if (this.state.waveSpawned >= this.state.waveTotalToSpawn) return activeLivingCount;
 
     this.spawnTimer -= simDt;
-    if (this.spawnTimer <= 0 && this.pools.getActiveLivingCount() < CONFIG.MAX_ACTIVE_ROMBIES) {
+    if (this.spawnTimer <= 0 && activeLivingCount < CONFIG.MAX_ACTIVE_ROMBIES) {
       this.spawnTimer = waveCfg.spawnInterval;
 
       // Pick valid spawn point without per-spawn array allocation
@@ -1425,19 +2530,23 @@ export class GameEngine {
       );
       if (spawned) {
         this.state.waveSpawned += 1;
+        return activeLivingCount + 1;
       }
     }
+    return activeLivingCount;
   }
 
-  private pushHudSnapshot(): void {
+  private pushHudSnapshot(cachedLivingCount?: number): void {
     const ctx = this.getContextualPrompt();
+    const livingCount =
+      cachedLivingCount !== undefined ? cachedLivingCount : this.pools.getActiveLivingCount();
     const snapshot = buildHudSnapshot(
       this.state,
       ctx.prompt,
       ctx.affordable,
       this.currentFps,
       this.renderer.info.render.calls,
-      this.pools.getActiveLivingCount(),
+      livingCount,
       ctx.itemName,
       ctx.cost,
       this.controlMode,
@@ -1471,12 +2580,14 @@ export class GameEngine {
     window.removeEventListener('mousemove', this.boundMouseMove);
     this.renderer.domElement.removeEventListener('mousedown', this.boundMouseDown);
     window.removeEventListener('mouseup', this.boundMouseUp);
+    window.removeEventListener('wheel', this.boundWheel);
     this.renderer.domElement.removeEventListener('contextmenu', this.boundContextMenu);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     window.removeEventListener('blur', this.boundBlur);
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
 
     this.exitPointerLockSafe();
+    this.armory.dispose();
     this.barricades.dispose();
     this.hitboxDebug.dispose();
     this.pools.dispose();

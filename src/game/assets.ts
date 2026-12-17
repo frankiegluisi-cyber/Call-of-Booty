@@ -16,9 +16,84 @@ export interface RombieRig {
   baseCoatColor: number;
 }
 
+export interface WeaponAttachPoints {
+  rootScale: number;
+  muzzlePoint: THREE.Vector3;
+  hipPos: readonly [number, number, number];
+  adsPos: readonly [number, number, number];
+}
+
 export interface WeaponViewmodelRig {
   root: THREE.Group;
   muzzleFlash: THREE.Mesh;
+  attachPoints: WeaponAttachPoints;
+}
+
+export interface ExternalModelFactory {
+  createRombieMesh?: (variant: RombieArchetype) => RombieRig | null;
+  createWeaponViewmodel?: (
+    weaponId: WeaponId,
+    attachPoints: WeaponAttachPoints
+  ) => WeaponViewmodelRig | null;
+}
+
+export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> = {
+  flintlock: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.045, -0.27),
+    hipPos: [0.22, -0.22, -0.38],
+    adsPos: [0.0, -0.138, -0.27],
+  },
+  smg: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.03, -0.44),
+    hipPos: [0.22, -0.22, -0.38],
+    adsPos: [0.0, -0.138, -0.27],
+  },
+  rifle: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.032, -0.61),
+    hipPos: [0.22, -0.22, -0.38],
+    adsPos: [0.0, -0.138, -0.27],
+  },
+  shotgun: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.044, -0.64),
+    hipPos: [0.23, -0.23, -0.37],
+    adsPos: [0.0, -0.136, -0.26],
+  },
+  sniper: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.04, -0.84),
+    hipPos: [0.22, -0.22, -0.38],
+    adsPos: [0.0, -0.138, -0.25],
+  },
+  raygun: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.042, -0.36),
+    hipPos: [0.22, -0.22, -0.38],
+    adsPos: [0.0, -0.138, -0.26],
+  },
+  lavalauncher: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.045, -0.58),
+    hipPos: [0.23, -0.23, -0.37],
+    adsPos: [0.0, -0.142, -0.26],
+  },
+  chaingun: {
+    rootScale: 1.0,
+    muzzlePoint: new THREE.Vector3(0, 0.015, -0.68),
+    hipPos: [0.24, -0.25, -0.4],
+    adsPos: [0.06, -0.175, -0.31],
+  },
+};
+
+export interface MysteryBoxVisual {
+  root: THREE.Group;
+  lidPivot: THREE.Group;
+  previewAnchor: THREE.Group;
+  previewMeshes: Record<WeaponId, THREE.Group>;
+  trimMat: THREE.MeshBasicMaterial;
 }
 
 export interface ArenaBuildResult {
@@ -27,6 +102,7 @@ export interface ArenaBuildResult {
   pierCoverGroup: THREE.Group;
   wallBuyIndicator: THREE.Mesh;
   perkBeacon: THREE.Mesh | null;
+  mysteryBox: MysteryBoxVisual;
   collidableMeshes: THREE.Object3D[];
   waterMesh: THREE.Mesh;
   lanternFlames: THREE.Mesh[];
@@ -43,6 +119,7 @@ export class AssetFactory {
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
+  private externalFactory: ExternalModelFactory | null = null;
 
   // Shared Rombie merged geometries & instanced contact shadow assets
   public readonly shadowDiscGeo: THREE.CircleGeometry;
@@ -274,6 +351,23 @@ export class AssetFactory {
     return tex;
   }
 
+  private createWarmFloorGlowTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, 'rgba(255, 214, 138, 0.72)');
+    grad.addColorStop(0.45, 'rgba(255, 186, 92, 0.28)');
+    grad.addColorStop(1, 'rgba(255, 166, 68, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = this.trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   private createWallBuySignTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 256;
@@ -328,7 +422,58 @@ export class AssetFactory {
     return tex;
   }
 
+  private createStationSignTexture(
+    title: string,
+    subtitle: string,
+    accentHex: string,
+    bgHex = '#111923'
+  ): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 240, 112);
+
+    ctx.fillStyle = accentHex;
+    ctx.font = 'bold 24px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, 128, 52);
+
+    ctx.fillStyle = '#f4be42';
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText(subtitle, 128, 92);
+
+    const tex = this.trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Registers an optional external model factory (e.g., future GLTFLoader wrapper).
+   * Returning null or throwing falls back cleanly to built-in procedural geometry.
+   */
+  public registerModelFactory(factory: ExternalModelFactory | null): void {
+    this.externalFactory = factory;
+  }
+
+  public getWeaponAttachPoints(weaponId: WeaponId): WeaponAttachPoints {
+    return DEFAULT_WEAPON_ATTACH_POINTS[weaponId];
+  }
+
   public createRombieMesh(variant: RombieArchetype = 'deckhand'): RombieRig {
+    if (this.externalFactory?.createRombieMesh) {
+      try {
+        const custom = this.externalFactory.createRombieMesh(variant);
+        if (custom) return custom;
+      } catch {
+        // Automatic procedural fallback on external model load error
+      }
+    }
+
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
@@ -399,7 +544,21 @@ export class AssetFactory {
   }
 
   public createWeaponViewmodel(weaponId: WeaponId): WeaponViewmodelRig {
+    const attachPoints = DEFAULT_WEAPON_ATTACH_POINTS[weaponId];
+    if (this.externalFactory?.createWeaponViewmodel) {
+      try {
+        const custom = this.externalFactory.createWeaponViewmodel(weaponId, attachPoints);
+        if (custom) {
+          custom.root.scale.setScalar(attachPoints.rootScale);
+          return custom;
+        }
+      } catch {
+        // Automatic procedural fallback on external model load error
+      }
+    }
+
     const root = new THREE.Group();
+    root.scale.setScalar(attachPoints.rootScale);
 
     const steelMat = this.trackMat(
       new THREE.MeshPhongMaterial({
@@ -464,54 +623,385 @@ export class AssetFactory {
       // Muzzle flash cone
       const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.07, 0.16, 6)), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
-      muzzleFlash.position.set(0, 0.045, -0.27);
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash };
+      return { root, muzzleFlash, attachPoints };
     }
 
-    // Corsair SMG (drum-mag brass & steel pirate SMG)
-    const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.09, 0.2)), woodMat);
-    stock.position.set(0, -0.02, 0.15);
-    root.add(stock);
+    if (weaponId === 'smg') {
+      // Corsair SMG (drum-mag brass & steel pirate SMG)
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.09, 0.2)), woodMat);
+      stock.position.set(0, -0.02, 0.15);
+      root.add(stock);
 
-    const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.075, 0.08, 0.28)), brassMat);
-    receiver.position.set(0, 0.02, -0.02);
-    root.add(receiver);
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.075, 0.08, 0.28)), brassMat);
+      receiver.position.set(0, 0.02, -0.02);
+      root.add(receiver);
 
-    const shroud = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.26, 8)),
+      const shroud = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.26, 8)),
+        steelMat
+      );
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.03, -0.25);
+      root.add(shroud);
+
+      const drumMag = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.055, 10)),
+        steelMat
+      );
+      drumMag.rotation.x = Math.PI / 2;
+      drumMag.position.set(0, -0.085, -0.06);
+      root.add(drumMag);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.11, 0.06)), woodMat);
+      grip.position.set(0, -0.065, 0.06);
+      grip.rotation.x = 0.22;
+      root.add(grip);
+
+      const sight = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.016, 0.004, 6, 10)), brassMat);
+      sight.position.set(0, 0.075, -0.14);
+      root.add(sight);
+
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.08, 0.18, 6)), flashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints };
+    }
+
+    if (weaponId === 'rifle') {
+      // Corsair Assault Rifle (carbine stock, curved mag, handguard, iron sights)
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.1, 0.22)), woodMat);
+      stock.position.set(0, -0.015, 0.18);
+      root.add(stock);
+
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.082, 0.3)), steelMat);
+      receiver.position.set(0, 0.025, -0.03);
+      root.add(receiver);
+
+      const shroud = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.058, 0.068, 0.24)), brassMat);
+      shroud.position.set(0, 0.028, -0.26);
+      root.add(shroud);
+
+      const barrel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.016, 0.018, 0.22, 8)),
+        steelMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.032, -0.46);
+      root.add(barrel);
+
+      const mag = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.14, 0.068)), steelMat);
+      mag.position.set(0, -0.08, -0.08);
+      mag.rotation.x = -0.22;
+      root.add(mag);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.046, 0.105, 0.055)), woodMat);
+      grip.position.set(0, -0.065, 0.06);
+      grip.rotation.x = 0.24;
+      root.add(grip);
+
+      const rearSight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.024, 0.025)), brassMat);
+      rearSight.position.set(0, 0.078, 0.04);
+      root.add(rearSight);
+
+      const frontSight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.012, 0.028, 0.016)), brassMat);
+      frontSight.position.set(0, 0.078, -0.35);
+      root.add(frontSight);
+
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.085, 0.2, 6)), flashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints };
+    }
+
+    if (weaponId === 'shotgun') {
+      // Blunderbuss Shotgun (heavy wood stock, brass receiver, flared brass bell muzzle & pump forend)
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.24)), woodMat);
+      stock.position.set(0, -0.03, 0.17);
+      stock.rotation.x = 0.14;
+      root.add(stock);
+
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.074, 0.084, 0.22)), brassMat);
+      receiver.position.set(0, 0.02, -0.02);
+      root.add(receiver);
+
+      const barrel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.025, 0.028, 0.4, 8)),
+        steelMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.044, -0.32);
+      root.add(barrel);
+
+      // Flared brass blunderbuss bell muzzle
+      const muzzleBell = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.042, 0.026, 0.09, 8)),
+        brassMat
+      );
+      muzzleBell.rotation.x = Math.PI / 2;
+      muzzleBell.position.set(0, 0.044, -0.55);
+      root.add(muzzleBell);
+
+      const underTube = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.36, 8)),
+        steelMat
+      );
+      underTube.rotation.x = Math.PI / 2;
+      underTube.position.set(0, 0.008, -0.3);
+      root.add(underTube);
+
+      const pump = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.064, 0.056, 0.17)), woodMat);
+      pump.position.set(0, -0.002, -0.27);
+      root.add(pump);
+
+      const bead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.014, 0.016, 0.016)), brassMat);
+      bead.position.set(0, 0.082, -0.54);
+      root.add(bead);
+
+      const sgFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xff9b42, transparent: true, opacity: 0.94 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.25, 6)), sgFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints };
+    }
+
+    if (weaponId === 'sniper') {
+      // Kraken Sniper Rifle (long timber chassis, fluted barrel, elevated brass telescopic scope)
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.105, 0.36)), woodMat);
+      stock.position.set(0, -0.02, 0.14);
+      root.add(stock);
+
+      const chassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.064, 0.075, 0.32)), steelMat);
+      chassis.position.set(0, 0.024, -0.14);
+      root.add(chassis);
+
+      const longBarrel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.016, 0.02, 0.48, 8)),
+        steelMat
+      );
+      longBarrel.rotation.x = Math.PI / 2;
+      longBarrel.position.set(0, 0.04, -0.5);
+      root.add(longBarrel);
+
+      const brake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.044, 0.07)), brassMat);
+      brake.position.set(0, 0.04, -0.75);
+      root.add(brake);
+
+      const scopeTube = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.28, 8)),
+        steelMat
+      );
+      scopeTube.rotation.x = Math.PI / 2;
+      scopeTube.position.set(0, 0.095, -0.09);
+      root.add(scopeTube);
+
+      const scopeRingF = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.034, 0.02)), brassMat);
+      scopeRingF.position.set(0, 0.07, -0.17);
+      root.add(scopeRingF);
+
+      const scopeRingR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.034, 0.02)), brassMat);
+      scopeRingR.position.set(0, 0.07, -0.01);
+      root.add(scopeRingR);
+
+      const lensMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x6bf7ff }));
+      const scopeLens = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.02, 8)), lensMat);
+      scopeLens.position.set(0, 0.095, 0.052);
+      root.add(scopeLens);
+
+      const sniperFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0x8ef9ff, transparent: true, opacity: 0.94 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.09, 0.24, 6)), sniperFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints };
+    }
+
+    if (weaponId === 'raygun') {
+      // Aether Ray Gun (retro-futuristic emerald energy core + brass emitter rings)
+      const rayBodyMat = this.trackMat(
+        new THREE.MeshPhongMaterial({
+          color: 0xc2392b,
+          specular: 0xffb3a7,
+          emissive: 0x1a0604,
+          shininess: 72,
+        })
+      );
+      const energyGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x3ef0a0 }));
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.13, 0.068)), steelMat);
+      grip.position.set(0, -0.06, 0.06);
+      grip.rotation.x = 0.28;
+      root.add(grip);
+
+      const chassis = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.26, 8)),
+        rayBodyMat
+      );
+      chassis.rotation.x = Math.PI / 2;
+      chassis.position.set(0, 0.032, -0.04);
+      root.add(chassis);
+
+      const barrelTip = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.014, 0.03, 0.16, 8)),
+        steelMat
+      );
+      barrelTip.rotation.x = Math.PI / 2;
+      barrelTip.position.set(0, 0.04, -0.24);
+      root.add(barrelTip);
+
+      // Brass emitter fins + emerald plasma rings
+      const coilGeo = this.trackGeo(new THREE.TorusGeometry(0.038, 0.008, 6, 10));
+      for (let c = 0; c < 3; c++) {
+        const ring = new THREE.Mesh(coilGeo, c === 1 ? energyGlowMat : brassMat);
+        ring.position.set(0, 0.04, -0.17 - c * 0.055);
+        root.add(ring);
+      }
+
+      const plasmaCore = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.028, 0)), energyGlowMat);
+      plasmaCore.position.set(0, 0.065, -0.03);
+      root.add(plasmaCore);
+
+      const finSight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.01, 0.03, 0.04)), energyGlowMat);
+      finSight.position.set(0, 0.082, -0.14);
+      root.add(finSight);
+
+      const rayFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0x3ef0a0, transparent: true, opacity: 0.94 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.095, 0.22, 7)), rayFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints };
+    }
+
+    if (weaponId === 'lavalauncher') {
+      // Magma Mortar (heavy iron launcher tube, brass bands, glowing molten core)
+      const lavaGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff6a1a }));
+
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.11, 0.22)), woodMat);
+      stock.position.set(0, -0.02, 0.18);
+      root.add(stock);
+
+      const tube = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.058, 0.062, 0.56, 10)),
+        steelMat
+      );
+      tube.rotation.x = Math.PI / 2;
+      tube.position.set(0, 0.042, -0.22);
+      root.add(tube);
+
+      const bandGeo = this.trackGeo(new THREE.CylinderGeometry(0.066, 0.066, 0.045, 10));
+      const bandF = new THREE.Mesh(bandGeo, brassMat);
+      bandF.rotation.x = Math.PI / 2;
+      bandF.position.set(0, 0.042, -0.45);
+      root.add(bandF);
+
+      const bandR = new THREE.Mesh(bandGeo, brassMat);
+      bandR.rotation.x = Math.PI / 2;
+      bandR.position.set(0, 0.042, -0.04);
+      root.add(bandR);
+
+      const magmaChamber = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.072, 0.048, 0.16)), lavaGlowMat);
+      magmaChamber.position.set(0, 0.055, -0.18);
+      root.add(magmaChamber);
+
+      const sight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.028, 0.032, 0.018)), brassMat);
+      sight.position.set(0, 0.11, -0.42);
+      root.add(sight);
+
+      const lavaFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.95 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.28, 7)), lavaFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints };
+    }
+
+    // Broadside Chaingun (rotary 4-barrel gatling + drum belt box + top brass handle)
+    const motorHousing = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.078, 0.078, 0.24, 10)),
       steelMat
     );
-    shroud.rotation.x = Math.PI / 2;
-    shroud.position.set(0, 0.03, -0.25);
-    root.add(shroud);
+    motorHousing.rotation.x = Math.PI / 2;
+    motorHousing.position.set(0, 0.015, -0.06);
+    root.add(motorHousing);
 
-    const drumMag = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.055, 10)),
-      steelMat
+    const topHandleBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.03, 0.03, 0.2)), brassMat);
+    topHandleBar.position.set(0, 0.125, -0.05);
+    root.add(topHandleBar);
+
+    const handlePostF = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.028, 0.06, 0.024)), brassMat);
+    handlePostF.position.set(0, 0.095, -0.14);
+    root.add(handlePostF);
+
+    const handlePostR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.028, 0.06, 0.024)), brassMat);
+    handlePostR.position.set(0, 0.095, 0.04);
+    root.add(handlePostR);
+
+    const drumAmmo = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.14)), woodMat);
+    drumAmmo.position.set(-0.07, -0.055, -0.06);
+    root.add(drumAmmo);
+
+    const rotaryBarrelGeo = this.trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.48, 6));
+    const offsets: [number, number][] = [
+      [-0.028, 0.028],
+      [0.028, 0.028],
+      [-0.028, -0.028],
+      [0.028, -0.028],
+    ];
+    for (const [bx, by] of offsets) {
+      const b = new THREE.Mesh(rotaryBarrelGeo, steelMat);
+      b.rotation.x = Math.PI / 2;
+      b.position.set(bx, 0.015 + by, -0.4);
+      root.add(b);
+    }
+
+    const clampGeo = this.trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 10));
+    const clampM = new THREE.Mesh(clampGeo, brassMat);
+    clampM.rotation.x = Math.PI / 2;
+    clampM.position.set(0, 0.015, -0.38);
+    root.add(clampM);
+
+    const clampF = new THREE.Mesh(clampGeo, brassMat);
+    clampF.rotation.x = Math.PI / 2;
+    clampF.position.set(0, 0.015, -0.6);
+    root.add(clampF);
+
+    const chainFlashMat = this.trackMat(
+      new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.94 })
     );
-    drumMag.rotation.x = Math.PI / 2;
-    drumMag.position.set(0, -0.085, -0.06);
-    root.add(drumMag);
-
-    const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.11, 0.06)), woodMat);
-    grip.position.set(0, -0.065, 0.06);
-    grip.rotation.x = 0.22;
-    root.add(grip);
-
-    const sight = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.016, 0.004, 6, 10)), brassMat);
-    sight.position.set(0, 0.075, -0.14);
-    root.add(sight);
-
-    const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.08, 0.18, 6)), flashMat);
+    const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.12, 0.24, 6)), chainFlashMat);
     muzzleFlash.rotation.x = -Math.PI / 2;
-    muzzleFlash.position.set(0, 0.03, -0.44);
+    muzzleFlash.position.copy(attachPoints.muzzlePoint);
     muzzleFlash.visible = false;
     root.add(muzzleFlash);
 
-    return { root, muzzleFlash };
+    return { root, muzzleFlash, attachPoints };
   }
 
   public createArena(): ArenaBuildResult {
@@ -536,8 +1026,8 @@ export class AssetFactory {
     waterMesh.position.y = -0.75;
     group.add(waterMesh);
 
-    // 2. Courtyard Cobblestone Slab (37m x 37m, top at y = 0)
-    const floorGeo = this.trackGeo(new THREE.BoxGeometry(37, 0.8, 37));
+    // 2. Courtyard Cobblestone Slab (x: -21..18, z: -21..21, top at y = 0)
+    const floorGeo = this.trackGeo(new THREE.BoxGeometry(39, 0.8, 42));
     const floorMat = this.trackMat(
       new THREE.MeshLambertMaterial({
         color: 0xffffff,
@@ -546,7 +1036,7 @@ export class AssetFactory {
       })
     );
     const courtyardFloor = new THREE.Mesh(floorGeo, floorMat);
-    courtyardFloor.position.set(0, -0.4, 0);
+    courtyardFloor.position.set(-1.5, -0.4, 0);
     group.add(courtyardFloor);
     collidableMeshes.push(courtyardFloor);
 
@@ -573,9 +1063,9 @@ export class AssetFactory {
     );
     const stoneWallParts: THREE.BufferGeometry[] = [];
     const perimeterWalls: [number, number, number, number, number, number][] = [
-      [0, 1.35, -18.5, 38, 2.7, 1.2], // North seawall
-      [0, 1.35, 18.5, 38, 2.7, 1.2],  // South seawall
-      [-18.5, 1.35, 0, 1.2, 2.7, 38], // West dock wall
+      [-1.5, 1.35, -21.1, 40.2, 2.7, 1.2], // North seawall
+      [-1.5, 1.35, 21.1, 40.2, 2.7, 1.2],  // South seawall
+      [-21.1, 1.35, 0, 1.2, 2.7, 43.4],    // West dock wall
     ];
     for (const [x, y, z, w, h, d] of perimeterWalls) {
       const g = new THREE.BoxGeometry(w, h, d);
@@ -643,10 +1133,29 @@ export class AssetFactory {
       })
     );
     const staticCrateParts: THREE.BufferGeometry[] = [];
+    const armoryParts: THREE.BufferGeometry[] = [];
+    const armoryWindowBarParts: THREE.BufferGeometry[] = [];
     const debrisGateGroup = new THREE.Group();
     const pierCoverGroup = new THREE.Group();
     group.add(debrisGateGroup);
     group.add(pierCoverGroup);
+
+    const pushColoredBox = (
+      target: THREE.BufferGeometry[],
+      bw: number,
+      bh: number,
+      bd: number,
+      bx: number,
+      by: number,
+      bz: number,
+      hex: number
+    ) => {
+      if (bw <= 0.001 || bh <= 0.001 || bd <= 0.001) return;
+      const g = new THREE.BoxGeometry(bw, bh, bd);
+      g.translate(bx, by, bz);
+      target.push(this.colorizeGeometry(g, hex));
+      g.dispose();
+    };
 
     for (const obs of ARENA_OBSTACLES) {
       const w = obs.maxX - obs.minX;
@@ -670,6 +1179,120 @@ export class AssetFactory {
         const trimGeo = new THREE.BoxGeometry(w + 0.08, 0.18, d + 0.08);
         trimGeo.translate(cx, obs.height - 0.08, cz);
         stoneWallParts.push(trimGeo);
+      } else if (obs.kind === 'armory') {
+        if (obs.id === 'armory_ammo_crate') {
+          // Brass-trimmed steel $250 Ammo Refill Box base in NW interior corner
+          pushColoredBox(armoryParts, w, obs.height * 0.78, d, cx, obs.height * 0.39, cz, 0x2d4a36);
+          pushColoredBox(
+            armoryParts,
+            w + 0.06,
+            obs.height * 0.24,
+            d + 0.06,
+            cx,
+            obs.height * 0.88,
+            cz,
+            0xc8993a
+          );
+        } else if (obs.id === 'armory_mystery_box') {
+          // Handled separately as interactive Mystery Box chest with animated lid
+          continue;
+        } else if (obs.id === 'armory_grenade_station') {
+          // Grenade & Claymore Station rack along East interior wall
+          pushColoredBox(armoryParts, w, obs.height * 0.86, d, cx, obs.height * 0.43, cz, 0x3b2f24);
+          pushColoredBox(
+            armoryParts,
+            w + 0.06,
+            obs.height * 0.14,
+            d + 0.06,
+            cx,
+            obs.height * 0.93,
+            cz,
+            0x6a553d
+          );
+          // 4 olive Frag Grenade orbs (North slot z = 2.2)
+          for (let gIdx = 0; gIdx < 4; gIdx++) {
+            const gx = cx - 0.15 + (gIdx % 2) * 0.32;
+            const gz = CONFIG.ARMORY_FRAG_SLOT_POS.z - 0.16 + Math.floor(gIdx / 2) * 0.32;
+            const fragGeo = new THREE.OctahedronGeometry(0.11, 1);
+            fragGeo.translate(gx, obs.height + 0.1, gz);
+            armoryParts.push(this.colorizeGeometry(fragGeo, 0x4b6e35));
+            fragGeo.dispose();
+          }
+          // 2 curved green Claymore mines (South slot z = 3.4)
+          for (let cIdx = 0; cIdx < 2; cIdx++) {
+            const czSlot = CONFIG.ARMORY_CLAYMORE_SLOT_POS.z - 0.18 + cIdx * 0.36;
+            pushColoredBox(armoryParts, 0.14, 0.24, 0.28, cx - 0.08, obs.height + 0.12, czSlot, 0x3b5e3a);
+            pushColoredBox(armoryParts, 0.04, 0.26, 0.3, cx - 0.16, obs.height + 0.13, czSlot, 0x86c978);
+          }
+        } else if (obs.windowCutout) {
+          // Fortified Armory wall split into solid lower sill, vertical side pillars, and upper header
+          const win = obs.windowCutout;
+          const sillH = win.sillY;
+          const headerH = obs.height - win.lintelY;
+          const openH = win.lintelY - win.sillY;
+          const openMidY = win.sillY + openH * 0.5;
+
+          // Lower solid sill + dark plinth
+          pushColoredBox(armoryParts, w, sillH, d, cx, sillH * 0.5, cz, 0x4f5c6b);
+          pushColoredBox(armoryParts, w + 0.08, 0.44, d + 0.08, cx, 0.22, cz, 0x2f3844);
+
+          // Upper solid lintel/header
+          pushColoredBox(
+            armoryParts,
+            w,
+            headerH,
+            d,
+            cx,
+            win.lintelY + headerH * 0.5,
+            cz,
+            0x4f5c6b
+          );
+
+          // Side pillars & window sill ledge + non-collidable decorative iron bars
+          if (win.axis === 'x') {
+            const leftW = win.minSpan - obs.minX;
+            const rightW = obs.maxX - win.maxSpan;
+            const winW = win.maxSpan - win.minSpan;
+            const winMidX = (win.minSpan + win.maxSpan) * 0.5;
+
+            pushColoredBox(armoryParts, leftW, openH, d, obs.minX + leftW * 0.5, openMidY, cz, 0x4f5c6b);
+            pushColoredBox(armoryParts, rightW, openH, d, win.maxSpan + rightW * 0.5, openMidY, cz, 0x4f5c6b);
+            // Framed sill ledge & lintel lip
+            pushColoredBox(armoryParts, winW + 0.14, 0.08, d + 0.1, winMidX, win.sillY - 0.02, cz, 0x768596);
+            pushColoredBox(armoryParts, winW + 0.14, 0.08, d + 0.08, winMidX, win.lintelY + 0.02, cz, 0x2a323b);
+
+            // Thin decorative iron vertical bars (placed in non-collidable mesh so bullets pass cleanly)
+            const barSpacing = winW / 3;
+            for (let b = 1; b <= 2; b++) {
+              const barGeo = new THREE.BoxGeometry(0.032, openH - 0.04, 0.032);
+              barGeo.translate(win.minSpan + barSpacing * b, openMidY, cz);
+              armoryWindowBarParts.push(barGeo);
+            }
+          } else {
+            const startD = win.minSpan - obs.minZ;
+            const endD = obs.maxZ - win.maxSpan;
+            const winD = win.maxSpan - win.minSpan;
+            const winMidZ = (win.minSpan + win.maxSpan) * 0.5;
+
+            pushColoredBox(armoryParts, w, openH, startD, cx, openMidY, obs.minZ + startD * 0.5, 0x4f5c6b);
+            pushColoredBox(armoryParts, w, openH, endD, cx, openMidY, win.maxSpan + endD * 0.5, 0x4f5c6b);
+            // Framed sill ledge & lintel lip
+            pushColoredBox(armoryParts, w + 0.1, 0.08, winD + 0.14, cx, win.sillY - 0.02, winMidZ, 0x768596);
+            pushColoredBox(armoryParts, w + 0.08, 0.08, winD + 0.14, cx, win.lintelY + 0.02, winMidZ, 0x2a323b);
+
+            // Thin decorative iron vertical bars (non-collidable)
+            const barSpacing = winD / 3;
+            for (let b = 1; b <= 2; b++) {
+              const barGeo = new THREE.BoxGeometry(0.032, openH - 0.04, 0.032);
+              barGeo.translate(cx, openMidY, win.minSpan + barSpacing * b);
+              armoryWindowBarParts.push(barGeo);
+            }
+          }
+        } else {
+          // Solid fortified stone/slate Armory wall segment + dark stone plinth
+          pushColoredBox(armoryParts, w, obs.height, d, cx, obs.height * 0.5, cz, 0x4f5c6b);
+          pushColoredBox(armoryParts, w + 0.08, 0.48, d + 0.08, cx, 0.24, cz, 0x2f3844);
+        }
       } else if (obs.kind === 'crate') {
         if (obs.requiresPierUnlocked) {
           const crate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w, obs.height, d)), crateMat);
@@ -786,6 +1409,275 @@ export class AssetFactory {
       }
     }
 
+    // Batched Fortified Center Armory Roof, Corner Buttresses, Battlements, Interior Floor & Racks (1 draw call!)
+    const ab = CONFIG.ARMORY_BOUNDS;
+    const armoryCx = (ab.minX + ab.maxX) * 0.5;
+    const armoryCz = (ab.minZ + ab.maxZ) * 0.5;
+    const armoryW = ab.maxX - ab.minX;
+    const armoryD = ab.maxZ - ab.minZ;
+
+    // 4 Corner stone buttress pillars
+    const cornerOffsets: [number, number][] = [
+      [ab.minX + 0.22, ab.minZ + 0.22],
+      [ab.maxX - 0.22, ab.minZ + 0.22],
+      [ab.minX + 0.22, ab.maxZ - 0.22],
+      [ab.maxX - 0.22, ab.maxZ - 0.22],
+    ];
+    for (const [px, pz] of cornerOffsets) {
+      const col = new THREE.BoxGeometry(0.68, ab.height - 0.1, 0.68);
+      col.translate(px, (ab.height - 0.1) * 0.5, pz);
+      armoryParts.push(this.colorizeGeometry(col, 0x2b333d));
+      col.dispose();
+
+      const cap = new THREE.BoxGeometry(0.52, 0.22, 0.52);
+      cap.translate(px, ab.height + 0.39, pz);
+      armoryParts.push(this.colorizeGeometry(cap, 0xd4a442));
+      cap.dispose();
+    }
+
+    // Armory roof slab + parapet battlements across 16m × 12m roof
+    const roofGeo = new THREE.BoxGeometry(armoryW + 0.55, 0.28, armoryD + 0.55);
+    roofGeo.translate(armoryCx, ab.height + 0.14, armoryCz);
+    armoryParts.push(this.colorizeGeometry(roofGeo, 0x262d36));
+    roofGeo.dispose();
+
+    const battlementCoords: [number, number][] = [
+      [-6.2, ab.maxZ + 0.12],
+      [-3.2, ab.maxZ + 0.12],
+      [0, ab.maxZ + 0.12],
+      [3.2, ab.maxZ + 0.12],
+      [6.2, ab.maxZ + 0.12],
+      [-6.2, ab.minZ - 0.12],
+      [-3.2, ab.minZ - 0.12],
+      [0, ab.minZ - 0.12],
+      [3.2, ab.minZ - 0.12],
+      [6.2, ab.minZ - 0.12],
+      [ab.minX - 0.12, -4.0],
+      [ab.minX - 0.12, -0.5],
+      [ab.minX - 0.12, 3.0],
+      [ab.maxX + 0.12, -4.0],
+      [ab.maxX + 0.12, -0.5],
+      [ab.maxX + 0.12, 3.0],
+    ];
+    for (const [bx, bz] of battlementCoords) {
+      const merlon = new THREE.BoxGeometry(0.85, 0.42, 0.35);
+      merlon.translate(bx, ab.height + 0.46, bz);
+      armoryParts.push(this.colorizeGeometry(merlon, 0x3b444f));
+      merlon.dispose();
+    }
+
+    // Expanded interior timber/slate floor (15.1m × 11.1m) + wooden wall weapon rack backboards
+    const armoryFloorGeo = new THREE.BoxGeometry(armoryW - 0.9, 0.04, armoryD - 0.9);
+    armoryFloorGeo.translate(armoryCx, 0.015, armoryCz);
+    armoryParts.push(this.colorizeGeometry(armoryFloorGeo, 0x352920));
+    armoryFloorGeo.dispose();
+
+    const rackPanelW = new THREE.BoxGeometry(0.1, 0.9, 1.9);
+    rackPanelW.translate(ab.minX + 0.5, 1.4, CONFIG.ARMORY_RIFLE_POS.z);
+    armoryParts.push(this.colorizeGeometry(rackPanelW, 0x5c3c24));
+    rackPanelW.dispose();
+
+    const rackPanelE1 = new THREE.BoxGeometry(0.1, 0.9, 1.75);
+    rackPanelE1.translate(ab.maxX - 0.5, 1.4, CONFIG.ARMORY_SHOTGUN_POS.z);
+    armoryParts.push(this.colorizeGeometry(rackPanelE1, 0x5c3c24));
+    rackPanelE1.dispose();
+
+    const rackPanelE2 = new THREE.BoxGeometry(0.1, 0.9, 1.85);
+    rackPanelE2.translate(ab.maxX - 0.5, 1.4, CONFIG.ARMORY_SNIPER_POS.z);
+    armoryParts.push(this.colorizeGeometry(rackPanelE2, 0x5c3c24));
+    rackPanelE2.dispose();
+
+    // Decorative low-poly wall display gun silhouettes merged directly into Armory static mesh (0 extra draw calls)
+    const rifleDisplay = new THREE.BoxGeometry(0.08, 0.14, 0.95);
+    rifleDisplay.translate(ab.minX + 0.58, 1.24, CONFIG.ARMORY_RIFLE_POS.z);
+    armoryParts.push(this.colorizeGeometry(rifleDisplay, 0x4c5664));
+    rifleDisplay.dispose();
+
+    const shotgunDisplay = new THREE.BoxGeometry(0.08, 0.13, 0.9);
+    shotgunDisplay.translate(ab.maxX - 0.58, 1.24, CONFIG.ARMORY_SHOTGUN_POS.z);
+    armoryParts.push(this.colorizeGeometry(shotgunDisplay, 0x7c4a2a));
+    shotgunDisplay.dispose();
+
+    const sniperDisplay = new THREE.BoxGeometry(0.08, 0.15, 1.18);
+    sniperDisplay.translate(ab.maxX - 0.58, 1.24, CONFIG.ARMORY_SNIPER_POS.z);
+    armoryParts.push(this.colorizeGeometry(sniperDisplay, 0x7cf8ff));
+    sniperDisplay.dispose();
+
+    if (armoryParts.length > 0) {
+      const armoryMat = this.trackMat(
+        new THREE.MeshLambertMaterial({
+          color: 0xffffff,
+          emissive: 0x252e3a,
+          flatShading: true,
+          vertexColors: true,
+        })
+      );
+      const mergedArmoryMesh = new THREE.Mesh(this.mergeAndTrack(armoryParts), armoryMat);
+      group.add(mergedArmoryMesh);
+      collidableMeshes.push(mergedArmoryMesh);
+    }
+
+    // Decorative iron window bars (intentionally NOT in collidableMeshes so bullets pass cleanly)
+    if (armoryWindowBarParts.length > 0) {
+      const barMat = this.trackMat(
+        new THREE.MeshLambertMaterial({ color: 0x202730, flatShading: true })
+      );
+      const mergedBars = new THREE.Mesh(this.mergeAndTrack(armoryWindowBarParts), barMat);
+      group.add(mergedBars);
+    }
+
+    // Efficient faux Armory interior lighting: 3 bright MeshBasic ceiling light strips, 3 floor glow pools, + 1 merged wall-sconce batch (0 extra PointLights)
+    const ceilingGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffe3a8 }));
+    const ceilingStripGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 0.08, 0.95));
+    const floorGlowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createWarmFloorGlowTexture(),
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+      })
+    );
+    const floorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(5.8, 5.8));
+    const lightXs = [-4.2, 0, 4.2];
+    for (const lx of lightXs) {
+      const strip = new THREE.Mesh(ceilingStripGeo, ceilingGlowMat);
+      strip.position.set(lx, ab.height - 0.06, armoryCz);
+      group.add(strip);
+
+      const floorGlow = new THREE.Mesh(floorGlowGeo, floorGlowMat);
+      floorGlow.rotation.x = -Math.PI / 2;
+      floorGlow.position.set(lx, 0.045, armoryCz);
+      group.add(floorGlow);
+    }
+
+    // Eye-level warm brass wall sconces inside the Armory (batched into 1 glow mesh + 1 bracket mesh)
+    const sconceConfigs: { x: number; z: number; axis: 'x' | 'z' }[] = [
+      { x: -1.65, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: 1.65, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: -6.7, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: 6.7, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: -1.65, z: ab.minZ + 0.51, axis: 'x' },
+      { x: 1.65, z: ab.minZ + 0.51, axis: 'x' },
+      { x: ab.minX + 0.51, z: -3.2, axis: 'z' },
+      { x: ab.minX + 0.51, z: 0.9, axis: 'z' },
+      { x: ab.maxX - 0.51, z: -2.2, axis: 'z' },
+      { x: ab.maxX - 0.51, z: 2.8, axis: 'z' },
+    ];
+    const sconceGlowParts: THREE.BufferGeometry[] = [];
+    const sconceBracketParts: THREE.BufferGeometry[] = [];
+    for (const sc of sconceConfigs) {
+      const bw = sc.axis === 'x' ? 0.34 : 0.08;
+      const bd = sc.axis === 'x' ? 0.08 : 0.34;
+      const gw = sc.axis === 'x' ? 0.24 : 0.1;
+      const gd = sc.axis === 'x' ? 0.1 : 0.24;
+
+      const bracket = new THREE.BoxGeometry(bw, 0.38, bd);
+      bracket.translate(sc.x, 2.55, sc.z);
+      sconceBracketParts.push(bracket);
+
+      const glow = new THREE.BoxGeometry(gw, 0.24, gd);
+      glow.translate(sc.x, 2.58, sc.z);
+      sconceGlowParts.push(glow);
+    }
+    const sconceBracketMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0xc5973b, emissive: 0x1a1204, flatShading: true })
+    );
+    group.add(new THREE.Mesh(this.mergeAndTrack(sconceBracketParts), sconceBracketMat));
+    const sconceGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffd28a }));
+    group.add(new THREE.Mesh(this.mergeAndTrack(sconceGlowParts), sconceGlowMat));
+
+    // Exterior & Interior Armory Signage
+    const armorySignMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createStationSignTexture('ARMORY', 'DOORS 750 DOUBLOONS', '#f4be42', '#17120c'),
+      })
+    );
+    const armorySignGeo = this.trackGeo(new THREE.PlaneGeometry(2.05, 0.72));
+    const signSouth = new THREE.Mesh(armorySignGeo, armorySignMat);
+    signSouth.position.set(0, 3.2, ab.maxZ + 0.04);
+    group.add(signSouth);
+
+    const signNorth = new THREE.Mesh(armorySignGeo, armorySignMat);
+    signNorth.position.set(0, 3.2, ab.minZ - 0.04);
+    signNorth.rotation.y = Math.PI;
+    group.add(signNorth);
+
+    const signEast = new THREE.Mesh(armorySignGeo, armorySignMat);
+    signEast.position.set(ab.maxX + 0.04, 3.2, -0.5);
+    signEast.rotation.y = Math.PI / 2;
+    group.add(signEast);
+
+    const plaqueGeo = this.trackGeo(new THREE.PlaneGeometry(1.45, 0.65));
+    const riflePlaque = new THREE.Mesh(
+      plaqueGeo,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('ASSAULT RIFLE', '1,500 DOUBLOONS', '#f4d35e'),
+        })
+      )
+    );
+    riflePlaque.position.set(ab.minX + 0.56, 1.65, CONFIG.ARMORY_RIFLE_POS.z);
+    riflePlaque.rotation.y = Math.PI / 2;
+    group.add(riflePlaque);
+
+    const shotgunPlaque = new THREE.Mesh(
+      plaqueGeo,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('BLUNDERBUSS', '1,250 DOUBLOONS', '#ff8f44'),
+        })
+      )
+    );
+    shotgunPlaque.position.set(ab.maxX - 0.56, 1.65, CONFIG.ARMORY_SHOTGUN_POS.z);
+    shotgunPlaque.rotation.y = -Math.PI / 2;
+    group.add(shotgunPlaque);
+
+    const sniperPlaque = new THREE.Mesh(
+      plaqueGeo,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('KRAKEN SNIPER', '2,200 DOUBLOONS', '#7cf8ff'),
+        })
+      )
+    );
+    sniperPlaque.position.set(ab.maxX - 0.56, 1.65, CONFIG.ARMORY_SNIPER_POS.z);
+    sniperPlaque.rotation.y = -Math.PI / 2;
+    group.add(sniperPlaque);
+
+    const ammoBoxPlaque = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.95, 0.48)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('AMMO REFILL', '250 DOUBLOONS', '#3ef0a0', '#0c1f16'),
+        })
+      )
+    );
+    ammoBoxPlaque.position.set(CONFIG.ARMORY_AMMO_BOX_POS.x + 0.45, 1.08, CONFIG.ARMORY_AMMO_BOX_POS.z + 0.45);
+    ammoBoxPlaque.rotation.y = Math.PI / 4;
+    group.add(ammoBoxPlaque);
+
+    const grenadePlaque = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(1.55, 0.68)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('FRAGS 250', 'CLAYMORE 500', '#7bf08a', '#131d13'),
+        })
+      )
+    );
+    grenadePlaque.position.set(ab.maxX - 0.56, 1.62, CONFIG.ARMORY_GRENADE_STATION_POS.z);
+    grenadePlaque.rotation.y = -Math.PI / 2;
+    group.add(grenadePlaque);
+
+    // Interactive Mystery Box Crate (West Interior Wall: x = -6.8, z = -0.5)
+    const mysteryBox = this.createMysteryBoxVisual();
+    mysteryBox.root.position.set(
+      CONFIG.ARMORY_MYSTERY_BOX_POS.x,
+      0,
+      CONFIG.ARMORY_MYSTERY_BOX_POS.z
+    );
+    group.add(mysteryBox.root);
+    collidableMeshes.push(mysteryBox.root);
+
     // Finalize merged static stone walls & courtyard crates (2 total draw calls)
     if (stoneWallParts.length > 0) {
       const mergedStoneMesh = new THREE.Mesh(this.mergeAndTrack(stoneWallParts), stoneWallMat);
@@ -820,9 +1712,11 @@ export class AssetFactory {
     const flameGeo = this.trackGeo(new THREE.OctahedronGeometry(0.14, 0));
     const lanternPostParts: THREE.BufferGeometry[] = [];
     const lanternCoords: [number, number][] = [
-      [-15.5, -15.5],
-      [15.5, -15.5],
-      [-7.2, 3.6],
+      [-19.2, -19.2],
+      [15.8, -19.2],
+      [-19.2, 19.2],
+      [15.8, 19.2],
+      [-9.2, 5.2],
       [16.8, -3.5],
       [16.8, 3.5],
       [34.5, -5.8],
@@ -912,11 +1806,120 @@ export class AssetFactory {
       pierCoverGroup,
       wallBuyIndicator,
       perkBeacon,
+      mysteryBox,
       collidableMeshes,
       waterMesh,
       lanternFlames,
       galleonGroup,
     };
+  }
+
+  private createMysteryBoxVisual(): MysteryBoxVisual {
+    const root = new THREE.Group();
+    const oakMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x5c381f, emissive: 0x120a04, flatShading: true })
+    );
+    const brassMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0xd9a841, emissive: 0x1e1404, flatShading: true })
+    );
+    const trimMat = this.trackMat(
+      new THREE.MeshBasicMaterial({ color: 0x3ef0a0 })
+    );
+
+    // Chest base (1.1m wide X × 0.72m tall Y × 2.15m long Z)
+    const baseParts: THREE.BufferGeometry[] = [];
+    const chestBody = new THREE.BoxGeometry(1.06, 0.68, 2.05);
+    chestBody.translate(0, 0.34, 0);
+    baseParts.push(chestBody);
+    const baseMesh = new THREE.Mesh(this.mergeAndTrack(baseParts), oakMat);
+    root.add(baseMesh);
+
+    // Brass chest straps
+    const strapParts: THREE.BufferGeometry[] = [];
+    for (const sz of [-0.96, -0.32, 0.32, 0.96]) {
+      const strap = new THREE.BoxGeometry(1.12, 0.72, 0.1);
+      strap.translate(0, 0.36, sz);
+      strapParts.push(strap);
+    }
+    const strapMesh = new THREE.Mesh(this.mergeAndTrack(strapParts), brassMat);
+    root.add(strapMesh);
+
+    // Glowing cyan/emerald Mystery Box trim & front "?" plaque
+    const stripGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.08, 1.98));
+    const frontStrip = new THREE.Mesh(stripGeo, trimMat);
+    frontStrip.position.set(0.54, 0.64, 0);
+    root.add(frontStrip);
+
+    const signMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createStationSignTexture('MYSTERY BOX', '950 DOUBLOONS', '#3ef0a0', '#121821'),
+      })
+    );
+    const plaque = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.42, 0.48)), signMat);
+    plaque.position.set(0.55, 0.34, 0);
+    plaque.rotation.y = Math.PI / 2;
+    root.add(plaque);
+
+    // Hinged lid pivoting on West edge (x = -0.53, y = 0.68)
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(-0.53, 0.68, 0);
+    root.add(lidPivot);
+
+    const lidGeo = this.trackGeo(new THREE.BoxGeometry(1.1, 0.18, 2.1));
+    lidGeo.translate(0.55, 0.09, 0);
+    const lidMesh = new THREE.Mesh(lidGeo, oakMat);
+    lidPivot.add(lidMesh);
+
+    const lidGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.05, 1.8)), trimMat);
+    lidGlow.position.set(0.55, 0.19, 0);
+    lidPivot.add(lidGlow);
+
+    // Pre-built weapon preview silhouettes hovering above the chest during spin/ready
+    const previewAnchor = new THREE.Group();
+    previewAnchor.position.set(0, 0.65, 0);
+    previewAnchor.visible = false;
+    root.add(previewAnchor);
+
+    const previewColorMap: Record<WeaponId, number> = {
+      flintlock: 0xd4a442,
+      smg: 0x6bf7c5,
+      rifle: 0xf4d35e,
+      shotgun: 0xff8f44,
+      sniper: 0x7cf8ff,
+      raygun: 0x3ef0a0,
+      lavalauncher: 0xff5a1f,
+      chaingun: 0xffd54f,
+    };
+
+    const previewMeshes = {} as Record<WeaponId, THREE.Group>;
+    const weaponIds = Object.keys(previewColorMap) as WeaponId[];
+    for (const wid of weaponIds) {
+      const g = new THREE.Group();
+      const mat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: previewColorMap[wid] })
+      );
+      const len =
+        wid === 'sniper'
+          ? 1.15
+          : wid === 'chaingun'
+          ? 0.96
+          : wid === 'lavalauncher'
+          ? 0.88
+          : wid === 'flintlock' || wid === 'raygun'
+          ? 0.52
+          : 0.78;
+      const bodyH = wid === 'chaingun' || wid === 'lavalauncher' ? 0.18 : 0.13;
+      const bar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, bodyH, len)), mat);
+      g.add(bar);
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.14, 0.1)), mat);
+      grip.position.set(0, -0.1, len * 0.18);
+      g.add(grip);
+      g.visible = false;
+      previewAnchor.add(g);
+      previewMeshes[wid] = g;
+    }
+
+    return { root, lidPivot, previewAnchor, previewMeshes, trimMat };
   }
 
   public dispose(): void {

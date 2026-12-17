@@ -62,9 +62,10 @@ export class CrosshairAdsController {
   private hmColor = '#ffffff';
   private hmActive = false;
 
-  // Recoil visual kick for viewmodel
+  // Recoil visual kick & FOV punch for heavy weapons (e.g. Blunderbuss Shotgun)
   private recoilZ = 0;
   private recoilPitch = 0;
+  private fovKick = 0;
 
   // Spring constants (critically damped feel)
   private readonly adsStiffness = 220;
@@ -118,9 +119,9 @@ export class CrosshairAdsController {
   }
 
   /**
-   * Call when weapon fires to kick crosshair bloom and viewmodel recoil.
+   * Call when weapon fires to kick crosshair bloom, viewmodel recoil, and optional FOV punch.
    */
-  public onWeaponFire(bloomMultiplier = 1): void {
+  public onWeaponFire(bloomMultiplier = 1, fovPunchDeg = 0): void {
     const adsDamp = 1 - this.adsAlpha * 0.65;
     this.shotBloom = Math.min(
       this.profile.maxBloomPx,
@@ -128,22 +129,26 @@ export class CrosshairAdsController {
     );
     this.recoilZ = Math.min(0.06, this.recoilZ + 0.025 * adsDamp);
     this.recoilPitch = Math.min(0.12, this.recoilPitch + 0.045 * adsDamp);
+    if (fovPunchDeg > 0) {
+      this.fovKick = Math.min(5.0, this.fovKick + fovPunchDeg * (1 - this.adsAlpha * 0.4));
+    }
   }
 
   /**
-   * Distinct hitmarker flash: white for body, gold for headshot/kill.
+   * Distinct hitmarker flash: white for body, bright gold for headshot, crimson-gold for kill.
    */
   public triggerHitmarker(kind: HitmarkerKind): void {
-    this.hmDuration = kind === 'body' ? 0.12 : 0.19;
+    this.hmDuration = kind === 'body' ? 0.12 : kind === 'head' ? 0.19 : 0.21;
     this.hmTimer = this.hmDuration;
-    this.hmColor = kind === 'body' ? '#ffffff' : '#ffd54f';
+    this.hmColor = kind === 'body' ? '#ffffff' : kind === 'head' ? '#ffd54f' : '#ff4a3d';
     this.hmActive = true;
 
     const el = this.dom.hitmarker;
     if (el) {
       el.style.color = this.hmColor;
       el.style.opacity = '1';
-      el.style.transform = kind === 'body' ? 'scale(1.05)' : 'scale(1.28)';
+      el.style.transform =
+        kind === 'body' ? 'scale(1.06)' : kind === 'head' ? 'scale(1.28)' : 'scale(1.34)';
     }
   }
 
@@ -173,9 +178,12 @@ export class CrosshairAdsController {
       this.adsVel = 0;
     }
 
-    // 2. Camera FOV zoom (only update projection matrix when needed)
+    // 2. Camera FOV zoom + decaying shotgun/heavy FOV punch (only update projection matrix when needed)
+    this.fovKick *= Math.exp(-18 * clampedDt);
+    if (this.fovKick < 0.01) this.fovKick = 0;
+
     const p = this.profile;
-    const nextFov = p.hipFov + (p.adsFov - p.hipFov) * this.adsAlpha;
+    const nextFov = p.hipFov + (p.adsFov - p.hipFov) * this.adsAlpha + this.fovKick;
     if (Math.abs(camera.fov - nextFov) > 0.015) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
@@ -272,6 +280,7 @@ export class CrosshairAdsController {
     this.currentGap = this.profile.baseGapPx;
     this.recoilZ = 0;
     this.recoilPitch = 0;
+    this.fovKick = 0;
     this.hmActive = false;
     this.hmTimer = 0;
     this.lastAppliedGap = -1;

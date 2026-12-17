@@ -1,6 +1,7 @@
 import {
   ARENA_OBSTACLES,
   CONFIG,
+  MYSTERY_BOX_POOL,
   RectObstacle,
   RombieArchetype,
   WEAPONS,
@@ -9,6 +10,14 @@ import {
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type ControlMode = 'desktop' | 'touch';
+export type MysteryBoxPhase = 'idle' | 'spinning' | 'ready';
+
+export interface MysteryBoxState {
+  state: MysteryBoxPhase;
+  timer: number;
+  rolledWeaponId: WeaponId;
+  rollsCount: number;
+}
 
 export interface VirtualJoystickResult {
   moveX: number; // -1 left .. +1 right
@@ -77,6 +86,12 @@ export interface HudSnapshot {
   barricadePreviewValid: boolean;
   barricadeCount: number;
   barricadeMax: number;
+  grenades: number;
+  maxGrenades: number;
+  claymores: number;
+  maxClaymores: number;
+  mysteryBoxState: MysteryBoxPhase;
+  mysteryBoxWeaponName: string | null;
 }
 
 export interface GameState {
@@ -100,6 +115,10 @@ export interface GameState {
   activeWeapon: WeaponId;
   ownedWeapons: WeaponId[];
   weaponAmmo: Record<WeaponId, WeaponRuntimeState>;
+  armoryDoorsOpen: boolean[];
+  mysteryBox: MysteryBoxState;
+  grenades: number;
+  claymores: number;
   fireCooldown: number;
   reloadTimer: number;
   isReloading: boolean;
@@ -139,7 +158,22 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     weaponAmmo: {
       flintlock: { mag: WEAPONS.flintlock.magSize, reserve: WEAPONS.flintlock.maxReserve },
       smg: { mag: WEAPONS.smg.magSize, reserve: WEAPONS.smg.maxReserve },
+      rifle: { mag: WEAPONS.rifle.magSize, reserve: WEAPONS.rifle.maxReserve },
+      shotgun: { mag: WEAPONS.shotgun.magSize, reserve: WEAPONS.shotgun.maxReserve },
+      sniper: { mag: WEAPONS.sniper.magSize, reserve: WEAPONS.sniper.maxReserve },
+      raygun: { mag: WEAPONS.raygun.magSize, reserve: WEAPONS.raygun.maxReserve },
+      lavalauncher: { mag: WEAPONS.lavalauncher.magSize, reserve: WEAPONS.lavalauncher.maxReserve },
+      chaingun: { mag: WEAPONS.chaingun.magSize, reserve: WEAPONS.chaingun.maxReserve },
     },
+    armoryDoorsOpen: CONFIG.ARMORY_DOORS.map(() => false),
+    mysteryBox: {
+      state: 'idle',
+      timer: 0,
+      rolledWeaponId: 'raygun',
+      rollsCount: 0,
+    },
+    grenades: CONFIG.GRENADE_START_COUNT,
+    claymores: CONFIG.CLAYMORE_START_COUNT,
     fireCooldown: 0,
     reloadTimer: 0,
     isReloading: false,
@@ -193,13 +227,103 @@ export function pickRombieArchetype(wave: number, roll: number): RombieArchetype
   return 'deckhand';
 }
 
-export function calculateShotDamage(baseDamage: number, isHeadshot: boolean): number {
-  return isHeadshot ? Math.round(baseDamage * CONFIG.HEADSHOT_MULTIPLIER) : baseDamage;
+export function calculateShotDamage(
+  baseDamage: number,
+  isHeadshot: boolean,
+  headshotMultiplier: number = CONFIG.HEADSHOT_MULTIPLIER
+): number {
+  return isHeadshot ? Math.round(baseDamage * headshotMultiplier) : baseDamage;
 }
 
-export function calculateHitReward(isKill: boolean, isHeadshot: boolean): number {
+export function calculateHitReward(
+  isKill: boolean,
+  isHeadshot: boolean,
+  isMelee = false
+): number {
   if (!isKill) return CONFIG.REWARD_HIT;
+  if (isMelee) return CONFIG.REWARD_KILL_MELEE;
   return isHeadshot ? CONFIG.REWARD_KILL_HEAD : CONFIG.REWARD_KILL_BODY;
+}
+
+export function computeShotPelletReward(
+  isKill: boolean,
+  isHeadshot: boolean,
+  nonLethalTicksUsed: number,
+  maxNonLethalTicks: number
+): { reward: number; nextTicksUsed: number } {
+  if (isKill) {
+    return {
+      reward: calculateHitReward(true, isHeadshot, false),
+      nextTicksUsed: nonLethalTicksUsed,
+    };
+  }
+  if (nonLethalTicksUsed >= maxNonLethalTicks) {
+    return { reward: 0, nextTicksUsed: nonLethalTicksUsed };
+  }
+  return {
+    reward: CONFIG.REWARD_HIT,
+    nextTicksUsed: nonLethalTicksUsed + 1,
+  };
+}
+
+export function stepPlayerHealthRegen(state: GameState, dt: number): void {
+  if (state.phase !== 'playing' || dt <= 0) return;
+  let healDt = dt;
+  if (state.hpRegenTimer > 0) {
+    if (healDt <= state.hpRegenTimer) {
+      state.hpRegenTimer = Math.max(0, state.hpRegenTimer - healDt);
+      if (state.hpRegenTimer < 1e-6) state.hpRegenTimer = 0;
+      return;
+    }
+    healDt -= state.hpRegenTimer;
+    state.hpRegenTimer = 0;
+  }
+  if (state.hp < state.maxHp && healDt > 0) {
+    state.hp = Math.min(state.maxHp, state.hp + CONFIG.PLAYER_HP_REGEN_PER_SEC * healDt);
+  }
+}
+
+export interface MeleeTargetCandidate {
+  active: boolean;
+  isDying?: boolean;
+  x: number;
+  z: number;
+}
+
+/**
+ * Zero-allocation forward cone check for the Quick-Melee Cutlass Slash.
+ * Returns index of closest living target inside range & forward cone, or -1.
+ */
+export function findMeleeCutlassTarget(
+  playerX: number,
+  playerZ: number,
+  forwardX: number,
+  forwardZ: number,
+  targets: readonly MeleeTargetCandidate[],
+  maxRange: number = CONFIG.MELEE_RANGE,
+  minCosAngle: number = CONFIG.MELEE_COS_HALF_ANGLE
+): number {
+  const maxRangeSq = maxRange * maxRange;
+  let bestIdx = -1;
+  let bestDistSq = maxRangeSq;
+
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    if (!t.active || t.isDying) continue;
+    const dx = t.x - playerX;
+    const dz = t.z - playerZ;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > bestDistSq) continue;
+    if (distSq > 1e-6) {
+      const invDist = 1 / Math.sqrt(distSq);
+      const dot = (dx * forwardX + dz * forwardZ) * invDist;
+      if (dot < minCosAngle) continue;
+    }
+    bestDistSq = distSq;
+    bestIdx = i;
+  }
+
+  return bestIdx;
 }
 
 export function awardDoubloons(state: GameState, amount: number): void {
@@ -289,6 +413,59 @@ export function tryUnlockPier(state: GameState): 'unlocked' | 'already' | 'insuf
   return 'unlocked';
 }
 
+export type ArmoryWeaponId = 'rifle' | 'shotgun' | 'sniper';
+
+export function getArmoryWeaponCost(weaponId: ArmoryWeaponId): number {
+  if (weaponId === 'rifle') return CONFIG.RIFLE_BUY_COST;
+  if (weaponId === 'shotgun') return CONFIG.SHOTGUN_BUY_COST;
+  return CONFIG.SNIPER_BUY_COST;
+}
+
+export function tryBuyArmoryWeapon(
+  state: GameState,
+  weaponId: ArmoryWeaponId
+): 'bought' | 'already' | 'insufficient' {
+  if (state.ownedWeapons.includes(weaponId)) return 'already';
+  const cost = getArmoryWeaponCost(weaponId);
+  if (state.doubloons < cost) return 'insufficient';
+
+  state.doubloons -= cost;
+  state.ownedWeapons.push(weaponId);
+  state.activeWeapon = weaponId;
+  state.weaponAmmo[weaponId].mag = WEAPONS[weaponId].magSize;
+  state.weaponAmmo[weaponId].reserve = WEAPONS[weaponId].maxReserve;
+  state.isReloading = false;
+  state.reloadTimer = 0;
+  return 'bought';
+}
+
+export function hasAnyWeaponNeedingAmmo(state: GameState): boolean {
+  for (let i = 0; i < state.ownedWeapons.length; i++) {
+    const id = state.ownedWeapons[i];
+    const spec = WEAPONS[id];
+    const ammo = state.weaponAmmo[id];
+    if (ammo.mag < spec.magSize) return true;
+    if (spec.maxReserve >= 0 && ammo.reserve < spec.maxReserve) return true;
+  }
+  return false;
+}
+
+export function tryBuyAmmoBox(state: GameState): 'refilled' | 'full' | 'insufficient' {
+  if (!hasAnyWeaponNeedingAmmo(state)) return 'full';
+  if (state.doubloons < CONFIG.AMMO_BOX_COST) return 'insufficient';
+
+  state.doubloons -= CONFIG.AMMO_BOX_COST;
+  for (let i = 0; i < state.ownedWeapons.length; i++) {
+    const id = state.ownedWeapons[i];
+    const spec = WEAPONS[id];
+    state.weaponAmmo[id].mag = spec.magSize;
+    state.weaponAmmo[id].reserve = spec.maxReserve;
+  }
+  state.isReloading = false;
+  state.reloadTimer = 0;
+  return 'refilled';
+}
+
 export function tryBuyIronKraken(state: GameState): 'bought' | 'already' | 'insufficient' {
   if (state.hasIronKraken) return 'already';
   if (state.doubloons < CONFIG.PERK_JUGG_COST) return 'insufficient';
@@ -297,6 +474,114 @@ export function tryBuyIronKraken(state: GameState): 'bought' | 'already' | 'insu
   state.maxHp = CONFIG.PERK_JUGG_MAX_HP;
   state.hp = CONFIG.PERK_JUGG_MAX_HP;
   return 'bought';
+}
+
+export function tryOpenArmoryDoor(
+  state: GameState,
+  doorId: number
+): 'opened' | 'already' | 'insufficient' | 'invalid' {
+  if (doorId < 0 || doorId >= state.armoryDoorsOpen.length) return 'invalid';
+  if (state.armoryDoorsOpen[doorId]) return 'already';
+  const doorSpec = CONFIG.ARMORY_DOORS[doorId];
+  const cost = doorSpec ? doorSpec.cost : CONFIG.ARMORY_DOOR_COST;
+  if (state.doubloons < cost) return 'insufficient';
+  state.doubloons -= cost;
+  state.armoryDoorsOpen[doorId] = true;
+  return 'opened';
+}
+
+export function pickMysteryBoxWeapon(state: GameState, roll = Math.random()): WeaponId {
+  // Prefer weapons other than currently active so each spin feels fresh
+  const clamped = Math.max(0, Math.min(0.999999, roll));
+  let candidates = 0;
+  for (let i = 0; i < MYSTERY_BOX_POOL.length; i++) {
+    if (MYSTERY_BOX_POOL[i] !== state.activeWeapon) candidates++;
+  }
+  if (candidates === 0) return MYSTERY_BOX_POOL[0];
+  let pick = Math.floor(clamped * candidates);
+  for (let i = 0; i < MYSTERY_BOX_POOL.length; i++) {
+    const id = MYSTERY_BOX_POOL[i];
+    if (id === state.activeWeapon) continue;
+    if (pick === 0) return id;
+    pick--;
+  }
+  return MYSTERY_BOX_POOL[0];
+}
+
+export function trySpinMysteryBox(
+  state: GameState,
+  roll = Math.random()
+): 'spun' | 'busy' | 'insufficient' {
+  if (state.mysteryBox.state !== 'idle') return 'busy';
+  if (state.doubloons < CONFIG.MYSTERY_BOX_COST) return 'insufficient';
+  state.doubloons -= CONFIG.MYSTERY_BOX_COST;
+  state.mysteryBox.state = 'spinning';
+  state.mysteryBox.timer = CONFIG.MYSTERY_BOX_SPIN_TIME;
+  state.mysteryBox.rolledWeaponId = pickMysteryBoxWeapon(state, roll);
+  state.mysteryBox.rollsCount += 1;
+  return 'spun';
+}
+
+export function stepMysteryBox(state: GameState, dt: number): boolean {
+  if (dt <= 0 || state.mysteryBox.state === 'idle') return false;
+  state.mysteryBox.timer = Math.max(0, state.mysteryBox.timer - dt);
+  if (state.mysteryBox.timer > 0) return false;
+  if (state.mysteryBox.state === 'spinning') {
+    state.mysteryBox.state = 'ready';
+    state.mysteryBox.timer = CONFIG.MYSTERY_BOX_EXPIRE_TIME;
+    return true;
+  }
+  state.mysteryBox.state = 'idle';
+  state.mysteryBox.timer = 0;
+  return true;
+}
+
+export function tryTakeMysteryBoxWeapon(
+  state: GameState
+): 'taken' | 'refilled' | 'not_ready' {
+  if (state.mysteryBox.state !== 'ready') return 'not_ready';
+  const weaponId = state.mysteryBox.rolledWeaponId;
+  const spec = WEAPONS[weaponId];
+  const alreadyOwned = state.ownedWeapons.includes(weaponId);
+  if (!alreadyOwned) {
+    state.ownedWeapons.push(weaponId);
+  }
+  state.activeWeapon = weaponId;
+  state.weaponAmmo[weaponId].mag = spec.magSize;
+  state.weaponAmmo[weaponId].reserve = spec.maxReserve;
+  state.isReloading = false;
+  state.reloadTimer = 0;
+  state.mysteryBox.state = 'idle';
+  state.mysteryBox.timer = 0;
+  return alreadyOwned ? 'refilled' : 'taken';
+}
+
+export function tryBuyGrenadePack(state: GameState): 'bought' | 'full' | 'insufficient' {
+  if (state.grenades >= CONFIG.GRENADE_MAX_COUNT) return 'full';
+  if (state.doubloons < CONFIG.GRENADE_BUY_COST) return 'insufficient';
+  state.doubloons -= CONFIG.GRENADE_BUY_COST;
+  state.grenades = CONFIG.GRENADE_MAX_COUNT;
+  return 'bought';
+}
+
+export function tryBuyClaymorePack(state: GameState): 'bought' | 'full' | 'insufficient' {
+  if (state.claymores >= CONFIG.CLAYMORE_MAX_COUNT) return 'full';
+  if (state.doubloons < CONFIG.CLAYMORE_BUY_COST) return 'insufficient';
+  state.doubloons -= CONFIG.CLAYMORE_BUY_COST;
+  state.claymores = CONFIG.CLAYMORE_MAX_COUNT;
+  return 'bought';
+}
+
+export function tryConsumeGrenade(state: GameState): boolean {
+  if (state.phase !== 'playing' || state.grenades <= 0) return false;
+  state.grenades -= 1;
+  return true;
+}
+
+export function tryConsumeClaymore(state: GameState): boolean {
+  if (state.phase !== 'playing' || state.claymores <= 0) return false;
+  state.claymores -= 1;
+  return true;
 }
 
 export interface CirclePushResult {
@@ -623,6 +908,12 @@ export function buildHudSnapshot(
     weaponAmmo: {
       flintlock: { ...state.weaponAmmo.flintlock },
       smg: { ...state.weaponAmmo.smg },
+      rifle: { ...state.weaponAmmo.rifle },
+      shotgun: { ...state.weaponAmmo.shotgun },
+      sniper: { ...state.weaponAmmo.sniper },
+      raygun: { ...state.weaponAmmo.raygun },
+      lavalauncher: { ...state.weaponAmmo.lavalauncher },
+      chaingun: { ...state.weaponAmmo.chaingun },
     },
     isReloading: state.isReloading,
     reloadProgress: reloadStep,
@@ -650,6 +941,13 @@ export function buildHudSnapshot(
     barricadePreviewValid,
     barricadeCount,
     barricadeMax,
+    grenades: state.grenades,
+    maxGrenades: CONFIG.GRENADE_MAX_COUNT,
+    claymores: state.claymores,
+    maxClaymores: CONFIG.CLAYMORE_MAX_COUNT,
+    mysteryBoxState: state.mysteryBox.state,
+    mysteryBoxWeaponName:
+      state.mysteryBox.state === 'ready' ? WEAPONS[state.mysteryBox.rolledWeaponId].name : null,
   };
 }
 
@@ -694,6 +992,10 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.isPlacingBarricade === b.isPlacingBarricade &&
     a.barricadePreviewValid === b.barricadePreviewValid &&
     a.barricadeCount === b.barricadeCount &&
-    a.barricadeMax === b.barricadeMax
+    a.barricadeMax === b.barricadeMax &&
+    a.grenades === b.grenades &&
+    a.claymores === b.claymores &&
+    a.mysteryBoxState === b.mysteryBoxState &&
+    a.mysteryBoxWeaponName === b.mysteryBoxWeaponName
   );
 }

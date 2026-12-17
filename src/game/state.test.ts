@@ -7,23 +7,37 @@ import {
   calculateHitReward,
   calculateShotDamage,
   calculateWaveConfig,
+  computeShotPelletReward,
   computeTouchLookDelta,
   computeVirtualJoystick,
   createInitialGameState,
   createOpenTouchGestureState,
+  findMeleeCutlassTarget,
   finishWeaponReload,
   handleOpenTouchDown,
   handleOpenTouchHoldTimer,
   handleOpenTouchMove,
   handleOpenTouchUp,
   hudSnapshotsEqual,
+  MeleeTargetCandidate,
   resolveArenaMovement,
   startWeaponReload,
+  stepMysteryBox,
+  stepPlayerHealthRegen,
+  tryBuyAmmoBox,
+  tryBuyArmoryWeapon,
+  tryBuyClaymorePack,
+  tryBuyGrenadePack,
   tryBuyIronKraken,
   tryBuySmgOrAmmo,
+  tryConsumeClaymore,
+  tryConsumeGrenade,
+  tryOpenArmoryDoor,
+  trySpinMysteryBox,
+  tryTakeMysteryBoxWeapon,
   tryUnlockPier,
 } from './state';
-import { CONFIG, WEAPONS } from './config';
+import { CONFIG, MYSTERY_BOX_POOL, WEAPONS } from './config';
 
 test('headshot damage applies 2.5x multiplier and rewards match spec', () => {
   assert.equal(calculateShotDamage(38, false), 38);
@@ -207,3 +221,245 @@ test('Iron Kraken Rum perk rejects insufficient Doubloons, raises maxHp/hp to 16
   assert.equal(reset.maxHp, CONFIG.PLAYER_MAX_HP);
   assert.equal(reset.hp, CONFIG.PLAYER_MAX_HP);
 });
+
+test('Armory wall weapons and $250 ammo box deduct Doubloons and refill all owned weapons', () => {
+  const state = createInitialGameState();
+  state.phase = 'playing';
+
+  // Insufficient Doubloons
+  assert.equal(tryBuyArmoryWeapon(state, 'shotgun'), 'insufficient');
+  assert.equal(tryBuyAmmoBox(state), 'full'); // Full starting flintlock should not charge
+
+  awardDoubloons(state, 5500);
+  assert.equal(tryBuyArmoryWeapon(state, 'shotgun'), 'bought');
+  assert.equal(state.activeWeapon, 'shotgun');
+  assert.equal(tryBuyArmoryWeapon(state, 'shotgun'), 'already');
+
+  assert.equal(tryBuyArmoryWeapon(state, 'rifle'), 'bought');
+  assert.equal(tryBuyArmoryWeapon(state, 'sniper'), 'bought');
+  assert.equal(state.doubloons, 5500 - 1250 - 1500 - 2200); // 550 left
+
+  // Deplete ammo across multiple owned weapons
+  state.weaponAmmo.flintlock.mag = 2;
+  state.weaponAmmo.shotgun.mag = 1;
+  state.weaponAmmo.shotgun.reserve = 4;
+  state.weaponAmmo.rifle.mag = 0;
+  state.weaponAmmo.rifle.reserve = 20;
+  state.weaponAmmo.sniper.mag = 1;
+  state.weaponAmmo.sniper.reserve = 5;
+
+  assert.equal(tryBuyAmmoBox(state), 'refilled');
+  assert.equal(state.doubloons, 300);
+  assert.equal(state.weaponAmmo.flintlock.mag, WEAPONS.flintlock.magSize);
+  assert.equal(state.weaponAmmo.shotgun.mag, WEAPONS.shotgun.magSize);
+  assert.equal(state.weaponAmmo.shotgun.reserve, WEAPONS.shotgun.maxReserve);
+  assert.equal(state.weaponAmmo.rifle.mag, WEAPONS.rifle.magSize);
+  assert.equal(state.weaponAmmo.rifle.reserve, WEAPONS.rifle.maxReserve);
+  assert.equal(state.weaponAmmo.sniper.mag, WEAPONS.sniper.magSize);
+  assert.equal(state.weaponAmmo.sniper.reserve, WEAPONS.sniper.maxReserve);
+
+  // Full again -> doesn't charge
+  assert.equal(tryBuyAmmoBox(state), 'full');
+  assert.equal(state.doubloons, 300);
+});
+
+test('Blunderbuss Shotgun uses 7-pellet spread, 6-shell tube, knockback, FOV punch, and clean reload', () => {
+  const sg = WEAPONS.shotgun;
+  assert.equal(sg.pellets, 7);
+  assert.equal(sg.magSize, 6);
+  assert.equal(sg.maxReserve, 48);
+  assert.ok(sg.spreadAds < sg.spreadHip);
+  assert.ok((sg.knockback ?? 0) > 0);
+  assert.ok((sg.fovPunch ?? 0) > 0);
+
+  const state = createInitialGameState();
+  state.phase = 'playing';
+  awardDoubloons(state, 1250);
+  assert.equal(tryBuyArmoryWeapon(state, 'shotgun'), 'bought');
+  state.weaponAmmo.shotgun.mag = 2;
+  assert.equal(startWeaponReload(state), true);
+  finishWeaponReload(state);
+  assert.equal(state.weaponAmmo.shotgun.mag, 6);
+  assert.equal(state.weaponAmmo.shotgun.reserve, 44);
+});
+
+test('Quick-melee cutlass one-shots Wave 1 deckhands, awards +130, and selects closest forward target in cone', () => {
+  assert.equal(calculateHitReward(true, false, true), 130);
+  assert.ok(CONFIG.MELEE_DAMAGE >= 95); // Wave 1 deckhand has 95 HP
+
+  // Player at origin facing North (-Z): forward = (0, -1)
+  const candidates: MeleeTargetCandidate[] = [
+    { active: false, x: 0, z: -1.0 },     // inactive
+    { active: true, x: 0, z: 1.2 },       // behind player
+    { active: true, x: 2.0, z: -0.2 },    // outside cone (too far right)
+    { active: true, x: 0.2, z: -2.2 },    // inside cone, farther
+    { active: true, x: -0.15, z: -1.5 },  // inside cone, closest
+    { active: true, x: 0, z: -3.2 },      // beyond melee range
+  ];
+
+  const hitIdx = findMeleeCutlassTarget(
+    0,
+    0,
+    0,
+    -1,
+    candidates,
+    CONFIG.MELEE_RANGE,
+    CONFIG.MELEE_COS_HALF_ANGLE
+  );
+  assert.equal(hitIdx, 4);
+
+  // Turning South (+Z) hits candidate 1 instead
+  const hitSouth = findMeleeCutlassTarget(
+    0,
+    0,
+    0,
+    1,
+    candidates,
+    CONFIG.MELEE_RANGE,
+    CONFIG.MELEE_COS_HALF_ANGLE
+  );
+  assert.equal(hitSouth, 1);
+});
+
+test('Shotgun pellet reward caps non-lethal hit ticks at 2 while awarding full kill bonuses', () => {
+  // 7 non-lethal pellets in one blast cap at 2 × +10 = +20 Doubloons
+  let nonLethalTicks = 0;
+  let total = 0;
+  for (let i = 0; i < 7; i++) {
+    const r = computeShotPelletReward(false, false, nonLethalTicks, CONFIG.SHOTGUN_MAX_HIT_POINT_TICKS);
+    total += r.reward;
+    nonLethalTicks = r.nextTicksUsed;
+  }
+  assert.equal(nonLethalTicks, 2);
+  assert.equal(total, 20);
+
+  // A subsequent lethal headshot pellet still awards full +100
+  const killRes = computeShotPelletReward(true, true, nonLethalTicks, CONFIG.SHOTGUN_MAX_HIT_POINT_TICKS);
+  assert.equal(killRes.reward, 100);
+  assert.equal(killRes.nextTicksUsed, 2);
+});
+
+test('CoD passive health regeneration waits 4s, heals smoothly, and resets on incoming damage', () => {
+  const state = createInitialGameState();
+  state.phase = 'playing';
+  applyDamageToPlayer(state, 50); // 50 HP, hpRegenTimer = 4.0
+  assert.equal(state.hp, 50);
+  assert.equal(state.hpRegenTimer, CONFIG.PLAYER_HP_REGEN_DELAY);
+
+  // 3.5s elapsed -> still waiting on regen delay, no healing yet
+  stepPlayerHealthRegen(state, 3.5);
+  assert.equal(state.hp, 50);
+
+  // Taking damage resets delay timer back to 4.0s
+  applyDamageToPlayer(state, 10); // 40 HP
+  assert.equal(state.hpRegenTimer, CONFIG.PLAYER_HP_REGEN_DELAY);
+  stepPlayerHealthRegen(state, 3.9);
+  assert.equal(state.hp, 40);
+
+  // Finish the remaining 0.1s delay, then heal for 1.0s at 16 HP/s
+  stepPlayerHealthRegen(state, 0.1);
+  stepPlayerHealthRegen(state, 1.0);
+  assert.equal(state.hp, 40 + CONFIG.PLAYER_HP_REGEN_PER_SEC);
+
+  // Another 4s reaches full maxHp cleanly
+  stepPlayerHealthRegen(state, 4.0);
+  assert.equal(state.hp, state.maxHp);
+});
+
+test('Player spawn inside Armory is unobstructed and buyable Armory doors cost 750 Doubloons', () => {
+  const spawn = CONFIG.PLAYER_SPAWN;
+  const resolved = resolveArenaMovement(spawn.x, spawn.z, CONFIG.PLAYER_RADIUS, false);
+  assert.equal(resolved.x, spawn.x);
+  assert.equal(resolved.z, spawn.z);
+
+  const state = createInitialGameState();
+  state.phase = 'playing';
+  assert.deepEqual(state.armoryDoorsOpen, [false, false, false]);
+  assert.equal(tryOpenArmoryDoor(state, 0), 'insufficient');
+  assert.equal(tryOpenArmoryDoor(state, 9), 'invalid');
+
+  awardDoubloons(state, 1500);
+  assert.equal(tryOpenArmoryDoor(state, 0), 'opened');
+  assert.equal(state.doubloons, 750);
+  assert.equal(state.armoryDoorsOpen[0], true);
+  assert.equal(tryOpenArmoryDoor(state, 0), 'already');
+
+  assert.equal(tryOpenArmoryDoor(state, 1), 'opened');
+  assert.equal(state.doubloons, 0);
+  assert.equal(state.armoryDoorsOpen[1], true);
+});
+
+test('Mystery Box spins for 950 Doubloons, presents Ray Gun / Lava Launcher / Chaingun, and equips or expires cleanly', () => {
+  assert.ok(MYSTERY_BOX_POOL.includes('raygun'));
+  assert.ok(MYSTERY_BOX_POOL.includes('lavalauncher'));
+  assert.ok(MYSTERY_BOX_POOL.includes('chaingun'));
+  assert.equal(WEAPONS.lavalauncher.isLavaLauncher, true);
+  assert.ok((WEAPONS.raygun.splashRadius ?? 0) > 0);
+  assert.equal(WEAPONS.chaingun.magSize, 80);
+
+  const state = createInitialGameState();
+  state.phase = 'playing';
+  assert.equal(trySpinMysteryBox(state), 'insufficient');
+
+  awardDoubloons(state, 1900);
+  // Roll near end of pool to select chaingun / lavalauncher / raygun
+  assert.equal(trySpinMysteryBox(state, 0.99), 'spun');
+  assert.equal(state.doubloons, 950);
+  assert.equal(state.mysteryBox.state, 'spinning');
+  assert.equal(trySpinMysteryBox(state), 'busy');
+  assert.equal(tryTakeMysteryBoxWeapon(state), 'not_ready');
+
+  // Step halfway through spin -> still spinning
+  assert.equal(stepMysteryBox(state, 1.2), false);
+  assert.equal(state.mysteryBox.state, 'spinning');
+
+  // Finish spin -> becomes ready
+  assert.equal(stepMysteryBox(state, CONFIG.MYSTERY_BOX_SPIN_TIME), true);
+  assert.equal(state.mysteryBox.state, 'ready');
+  const rolled = state.mysteryBox.rolledWeaponId;
+  assert.equal(tryTakeMysteryBoxWeapon(state), 'taken');
+  assert.equal(state.activeWeapon, rolled);
+  assert.ok(state.ownedWeapons.includes(rolled));
+  assert.equal(state.mysteryBox.state, 'idle');
+
+  // Second spin left untouched expires back to idle after 10s
+  assert.equal(trySpinMysteryBox(state, 0.72), 'spun');
+  assert.equal(stepMysteryBox(state, CONFIG.MYSTERY_BOX_SPIN_TIME), true);
+  assert.equal(state.mysteryBox.state, 'ready');
+  assert.equal(stepMysteryBox(state, CONFIG.MYSTERY_BOX_EXPIRE_TIME), true);
+  assert.equal(state.mysteryBox.state, 'idle');
+});
+
+test('Grenade and Claymore Station enforces caps, costs, and gameplay consumption', () => {
+  const state = createInitialGameState();
+  state.phase = 'playing';
+  assert.equal(state.grenades, CONFIG.GRENADE_START_COUNT);
+  assert.equal(state.claymores, CONFIG.CLAYMORE_START_COUNT);
+
+  // Consume both starting frags
+  assert.equal(tryConsumeGrenade(state), true);
+  assert.equal(tryConsumeGrenade(state), true);
+  assert.equal(tryConsumeGrenade(state), false);
+  assert.equal(state.grenades, 0);
+
+  // Insufficient Doubloons
+  assert.equal(tryBuyGrenadePack(state), 'insufficient');
+  assert.equal(tryBuyClaymorePack(state), 'insufficient');
+
+  awardDoubloons(state, 750);
+  assert.equal(tryBuyGrenadePack(state), 'bought');
+  assert.equal(state.grenades, CONFIG.GRENADE_MAX_COUNT);
+  assert.equal(tryBuyGrenadePack(state), 'full');
+
+  assert.equal(tryBuyClaymorePack(state), 'bought');
+  assert.equal(state.doubloons, 0);
+  assert.equal(state.claymores, CONFIG.CLAYMORE_MAX_COUNT);
+  assert.equal(tryBuyClaymorePack(state), 'full');
+
+  assert.equal(tryConsumeClaymore(state), true);
+  assert.equal(state.claymores, 1);
+  assert.equal(tryConsumeClaymore(state), true);
+  assert.equal(tryConsumeClaymore(state), false);
+});
+
+

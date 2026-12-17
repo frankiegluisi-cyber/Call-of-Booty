@@ -34,6 +34,8 @@ interface HudProps {
   onTriggerJump: () => void;
   onTriggerReload: () => void;
   onTriggerInteract: () => void;
+  onThrowGrenade: () => void;
+  onPlaceClaymore: () => void;
 }
 
 const FullscreenIcon: React.FC<{ active: boolean; className?: string }> = ({
@@ -76,15 +78,14 @@ export const GameHud: React.FC<HudProps> = ({
   onTriggerJump,
   onTriggerReload,
   onTriggerInteract,
+  onThrowGrenade,
+  onPlaceClaymore,
 }) => {
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const stamPct = Math.max(0, Math.min(100, (hud.stamina / hud.maxStamina) * 100));
   const activeAmmo = hud.weaponAmmo[hud.activeWeapon];
   const activeSpec = WEAPONS[hud.activeWeapon];
   const isTouch = hud.controlMode === 'touch';
-
-  const lowHpAlpha = hud.hp <= 30 && hud.phase === 'playing' ? 0.35 : 0;
-  const vignetteAlpha = Math.max(lowHpAlpha, hud.damageFlash * 0.55);
 
   // Multi-touch refs (zero React state churn at 60Hz)
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
@@ -176,16 +177,13 @@ export const GameHud: React.FC<HudProps> = ({
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none font-sans text-[#f4ead2] safe-area-hud">
-      {/* Damage / Low-HP peripheral vignette (zero backdrop-filter) */}
-      {vignetteAlpha > 0.01 && (
-        <div
-          className="fixed inset-0 pointer-events-none transition-opacity duration-75"
-          style={{
-            opacity: vignetteAlpha,
-            boxShadow: 'inset 0 0 110px 34px rgba(185, 28, 28, 0.85)',
-          }}
-        />
-      )}
+      {/* Imperative zero-churn peripheral red damage & low-HP vignette */}
+      <div
+        id="damage-vignette"
+        className="damage-vignette"
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'block' : 'none' }}
+      />
 
       {/* ================= PORTRAIT GUARD OVERLAY ================= */}
       {showPortraitGuard && (
@@ -309,7 +307,7 @@ export const GameHud: React.FC<HudProps> = ({
           <div className="text-[10px] md:text-sm tracking-wide text-[#c8d4e0] font-medium drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
             {isTouch
               ? 'Left Stick Move (80%+ Sprint) · Tap Anywhere Shoot · Hold/Double-Tap Auto-Fire · Drag to Aim'
-              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · E Barricade · R Reload · F Buy · Esc Pause · P Perf · H Hitboxes'}
+              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · G Frag · X Claymore · V Melee · E Barricade · R Reload · F Interact · Esc Pause'}
           </div>
         </div>
       )}
@@ -761,7 +759,21 @@ export const GameHud: React.FC<HudProps> = ({
             <div className="fixed bottom-2 left-1/2 -translate-x-1/2 z-10 bg-[#09121c73] border border-[#d4a44233] px-3 py-1 rounded-full shadow">
               <div className="flex items-center gap-2">
                 <span className="text-[9px] font-bold uppercase tracking-wider text-[#d4a442]">
-                  {hud.activeWeapon === 'smg' ? 'SMG' : 'FLINT'}
+                  {hud.activeWeapon === 'smg'
+                    ? 'SMG'
+                    : hud.activeWeapon === 'rifle'
+                    ? 'RIFLE'
+                    : hud.activeWeapon === 'shotgun'
+                    ? 'SHOTGUN'
+                    : hud.activeWeapon === 'sniper'
+                    ? 'SNIPER'
+                    : hud.activeWeapon === 'raygun'
+                    ? 'RAY GUN'
+                    : hud.activeWeapon === 'lavalauncher'
+                    ? 'MORTAR'
+                    : hud.activeWeapon === 'chaingun'
+                    ? 'CHAINGUN'
+                    : 'FLINT'}
                 </span>
                 <div className="flex items-baseline gap-0.5 tabular-nums">
                   <span
@@ -777,13 +789,42 @@ export const GameHud: React.FC<HudProps> = ({
                   </span>
                 </div>
 
+                {hud.grenades > 0 && (
+                  <button
+                    type="button"
+                    data-testid="touch-frag"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onThrowGrenade();
+                    }}
+                    className="pointer-events-auto px-1.5 py-0.5 text-[9px] font-black uppercase bg-[#14261acc] border border-[#4caf5088] rounded-full text-[#8ff598] tabular-nums"
+                  >
+                    FRG {hud.grenades}
+                  </button>
+                )}
+
+                {hud.claymores > 0 && (
+                  <button
+                    type="button"
+                    data-testid="touch-claymore"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onPlaceClaymore();
+                    }}
+                    className="pointer-events-auto px-1.5 py-0.5 text-[9px] font-black uppercase bg-[#122624cc] border border-[#3ef0a088] rounded-full text-[#3ef0a0] tabular-nums"
+                  >
+                    CLY {hud.claymores}
+                  </button>
+                )}
+
                 {hud.ownedWeapons.length > 1 && (
                   <button
                     type="button"
                     data-testid="touch-swap"
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      const nextId: WeaponId = hud.activeWeapon === 'flintlock' ? 'smg' : 'flintlock';
+                      const idx = hud.ownedWeapons.indexOf(hud.activeWeapon);
+                      const nextId = hud.ownedWeapons[(idx + 1) % hud.ownedWeapons.length];
                       onSelectWeapon(nextId);
                     }}
                     className="pointer-events-auto px-1.5 py-0.5 text-[9px] font-black uppercase bg-[#162333cc] border border-[#d4a44266] rounded-full text-[#f4be42]"
@@ -856,9 +897,9 @@ export const GameHud: React.FC<HudProps> = ({
               </div>
 
               {/* Desktop Bottom-Right: Weapon Name & Ammo / Reserve */}
-              <div className="fixed bottom-5 right-5 min-w-[230px] bg-[#09121cd9] border border-[#d4a44244] p-3.5 rounded text-right shadow-[0_6px_20px_rgba(0,0,0,0.7)]">
+              <div className="fixed bottom-5 right-5 min-w-[230px] max-w-[380px] bg-[#09121cd9] border border-[#d4a44244] p-3.5 rounded text-right shadow-[0_6px_20px_rgba(0,0,0,0.7)]">
                 {hud.ownedWeapons.length > 1 && (
-                  <div className="flex justify-end gap-1.5 mb-2 pointer-events-auto">
+                  <div className="flex flex-wrap justify-end gap-1.5 mb-2 pointer-events-auto">
                     {hud.ownedWeapons.map((wId, idx) => (
                       <button
                         key={wId}
@@ -885,18 +926,43 @@ export const GameHud: React.FC<HudProps> = ({
                 </div>
                 <div className="text-[10px] text-[#9fb1c4] mb-1">{activeSpec.role}</div>
 
-                <div className="flex items-baseline justify-end gap-1.5">
-                  <span
-                    data-testid="ammo-value"
-                    className={`text-3xl font-black tabular-nums ${
-                      activeAmmo.mag === 0 ? 'text-[#e05252]' : 'text-[#f4ead2]'
-                    }`}
-                  >
-                    {activeAmmo.mag}
-                  </span>
-                  <span className="text-sm font-bold tabular-nums text-[#8fa2b5]">
-                    / {activeAmmo.reserve < 0 ? '∞' : activeAmmo.reserve}
-                  </span>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider tabular-nums">
+                    <span
+                      data-testid="grenades-value"
+                      className={`px-2 py-0.5 rounded border ${
+                        hud.grenades > 0
+                          ? 'bg-[#14261acc] border-[#4caf5088] text-[#8ff598]'
+                          : 'bg-[#111922] border-[#263240] text-[#6d7f91]'
+                      }`}
+                    >
+                      [G] Frag {hud.grenades}/{hud.maxGrenades}
+                    </span>
+                    <span
+                      data-testid="claymores-value"
+                      className={`px-2 py-0.5 rounded border ${
+                        hud.claymores > 0
+                          ? 'bg-[#112423cc] border-[#3ef0a088] text-[#3ef0a0]'
+                          : 'bg-[#111922] border-[#263240] text-[#6d7f91]'
+                      }`}
+                    >
+                      [X] Mine {hud.claymores}/{hud.maxClaymores}
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline justify-end gap-1.5">
+                    <span
+                      data-testid="ammo-value"
+                      className={`text-3xl font-black tabular-nums ${
+                        activeAmmo.mag === 0 ? 'text-[#e05252]' : 'text-[#f4ead2]'
+                      }`}
+                    >
+                      {activeAmmo.mag}
+                    </span>
+                    <span className="text-sm font-bold tabular-nums text-[#8fa2b5]">
+                      / {activeAmmo.reserve < 0 ? '∞' : activeAmmo.reserve}
+                    </span>
+                  </div>
                 </div>
 
                 {hud.isReloading && (
@@ -1069,6 +1135,39 @@ export const GameHud: React.FC<HudProps> = ({
           </div>
         </div>
       )}
+
+      {/* Imperative Pooled Floating Doubloon Popups (16 reusable spans, zero React churn) */}
+      <div
+        id="floating-points-layer"
+        className={`floating-points-layer ${isTouch ? 'top-10 left-12' : 'bottom-32 left-28'}`}
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'block' : 'none' }}
+      >
+        {Array.from({ length: 16 }).map((_, idx) => (
+          <span key={idx} className="floating-point-slot" />
+        ))}
+      </div>
+
+      {/* Imperative Directional Crimson Damage Arcs (4 reusable rotating crescents around reticle) */}
+      <div
+        id="damage-indicator-layer"
+        className="damage-indicator-layer"
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'flex' : 'none' }}
+      >
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div key={idx} className="damage-arc-slot">
+            <svg viewBox="0 0 100 40" className="damage-arc-svg" fill="none">
+              <path
+                d="M12 28 Q50 4 88 28 L80 34 Q50 15 20 34 Z"
+                fill="rgba(235, 36, 46, 0.92)"
+                stroke="#ff9b9b"
+                strokeWidth="1.2"
+              />
+            </svg>
+          </div>
+        ))}
+      </div>
 
       {/* Dynamic Crosshair & Hitmarker HUD (always mounted for zero-churn 60 FPS transforms) */}
       <div

@@ -1,9 +1,11 @@
 import { CONFIG } from './config';
+import { ArmoryDoorSystem, computeArmorySteerTarget, isInsideArmory } from './armory';
 import { BarricadeSystem } from './barricades';
 import { ObjectPools, RombieEntity } from './pools';
 import { CirclePushResult, resolveArenaMovement } from './state';
 
 const _pushOut: CirclePushResult = { x: 0, z: 0 };
+const _steerGoal: CirclePushResult = { x: 0, z: 0 };
 
 export const ROMBIE_AI_CONFIG = {
   aiTickInterval: 1 / 15, // 15 Hz throttled AI updates
@@ -31,13 +33,15 @@ export const ROMBIE_AI_CONFIG = {
   lungeSpeedBoost: 2.0,
   recoverDuration: 0.85,
   barricadeHitDamage: 1, // 25 direct zombie hits to break a barricade
+  doorHitDamage: 1,      // 30 consecutive zombie hits to break an armory door
 } as const;
 
 export interface AiStepCallbacks {
-  onPlayerHit: (damage: number) => void;
+  onPlayerHit: (damage: number, attackerX: number, attackerZ: number) => void;
   onRombieWindup: () => void;
   onRombieDespawn: () => void;
   onBarricadeHit?: (broken: boolean, x: number, z: number) => void;
+  onDoorHit?: (broken: boolean, x: number, z: number) => void;
 }
 
 export class RombieAI {
@@ -55,9 +59,10 @@ export class RombieAI {
     pierUnlocked: boolean,
     elapsedTime: number,
     barricades: BarricadeSystem,
+    armory: ArmoryDoorSystem,
     callbacks: AiStepCallbacks
   ): void {
-    // 1. Throttled 15 Hz decision, steering, separation, barricade attack & token logic
+    // 1. Throttled 15 Hz decision, steering, separation, barricade & door attack, and token logic
     this.accumulator += dt;
     let substeps = 0;
     while (this.accumulator >= CONFIG.AI_TICK_STEP && substeps < ROMBIE_AI_CONFIG.maxAiSubsteps) {
@@ -71,6 +76,7 @@ export class RombieAI {
         pierUnlocked,
         elapsedTime,
         barricades,
+        armory,
         callbacks
       );
     }
@@ -107,6 +113,7 @@ export class RombieAI {
 
       resolveArenaMovement(r.x, r.z, 0.42, pierUnlocked, undefined, _pushOut);
       barricades.resolveCircleCollision(_pushOut.x, _pushOut.z, 0.46, _pushOut);
+      armory.resolveCircleCollision(_pushOut.x, _pushOut.z, 0.46, true, _pushOut);
       r.x = _pushOut.x;
       r.z = _pushOut.z;
 
@@ -116,7 +123,7 @@ export class RombieAI {
 
       r.rig.root.position.set(r.x, 0, r.z);
 
-      // Smooth yaw toward active barricade target or player
+      // Smooth yaw toward active barricade/door target or player
       let lookX = playerX;
       let lookZ = playerZ;
       if (r.targetBarricadeIndex >= 0) {
@@ -124,6 +131,12 @@ export class RombieAI {
         if (bar && bar.active) {
           lookX = bar.x;
           lookZ = bar.z;
+        }
+      } else if (r.targetDoorIndex >= 0) {
+        const door = armory.doors[r.targetDoorIndex];
+        if (door) {
+          lookX = door.x;
+          lookZ = door.z;
         }
       }
       const targetYaw = Math.atan2(lookX - r.x, lookZ - r.z);
@@ -141,17 +154,25 @@ export class RombieAI {
       r.rig.armL.rotation.x = -Math.PI / 2.4 + sway * 0.22;
       r.rig.armR.rotation.x = -Math.PI / 2.4 - sway * 0.22;
 
-      // Windup / Lunge telegraph pose
+      // Windup / Lunge telegraph pose + upper-body hit stagger twitch
+      let basePitch = 0.08;
       if (r.attackState === 'windup') {
         r.rig.armL.rotation.x = -Math.PI / 1.45;
         r.rig.armR.rotation.x = -Math.PI / 1.45;
-        r.rig.bodyPivot.rotation.x = -0.18;
+        basePitch = -0.18;
       } else if (r.attackState === 'lunge') {
         r.rig.armL.rotation.x = -Math.PI / 3.2;
         r.rig.armR.rotation.x = -Math.PI / 3.2;
-        r.rig.bodyPivot.rotation.x = 0.24;
+        basePitch = 0.24;
+      }
+
+      if (r.staggerTimer > 0) {
+        r.staggerTimer = Math.max(0, r.staggerTimer - dt);
+        const k = r.staggerTimer / 0.18;
+        r.rig.bodyPivot.rotation.x = basePitch + r.staggerPitch * k;
+        r.rig.bodyPivot.rotation.z = sway * 0.08 + r.staggerRoll * k;
       } else {
-        r.rig.bodyPivot.rotation.x = 0.08;
+        r.rig.bodyPivot.rotation.x = basePitch;
       }
 
       // Hit flash decay
@@ -175,9 +196,11 @@ export class RombieAI {
     pierUnlocked: boolean,
     elapsedTime: number,
     barricades: BarricadeSystem,
+    armory: ArmoryDoorSystem,
     callbacks: AiStepCallbacks
   ): void {
     const rombies = pools.rombies;
+    const playerInArmory = isInsideArmory(playerX, playerZ);
 
     // Count currently active player-targeting attack tokens
     let activePlayerAttackers = 0;
@@ -187,6 +210,7 @@ export class RombieAI {
         rm.active &&
         !rm.isDying &&
         rm.targetBarricadeIndex < 0 &&
+        rm.targetDoorIndex < 0 &&
         (rm.attackState === 'windup' || rm.attackState === 'lunge')
       ) {
         activePlayerAttackers++;
@@ -209,6 +233,12 @@ export class RombieAI {
         ROMBIE_AI_CONFIG.radius
       );
 
+      const rombieInArmory = isInsideArmory(r.x, r.z);
+      const blockingDoorIdx =
+        playerInArmory !== rombieInArmory
+          ? armory.findBlockingDoor(r.x, r.z, ROMBIE_AI_CONFIG.radius)
+          : -1;
+
       // --- State Machine: windup -> lunge -> recover -> chase ---
       if (r.attackState === 'windup') {
         r.attackStateTimer -= aiDt;
@@ -227,8 +257,8 @@ export class RombieAI {
       if (r.attackState === 'lunge') {
         r.attackStateTimer -= aiDt;
 
-        // Slight forward lunge boost when swinging at player; hold steady when smashing barricade
-        if (r.targetBarricadeIndex >= 0) {
+        // Slight forward lunge boost when swinging at player; hold steady when smashing barricade/door
+        if (r.targetBarricadeIndex >= 0 || r.targetDoorIndex >= 0) {
           r.targetVx = 0;
           r.targetVz = 0;
         } else {
@@ -252,8 +282,18 @@ export class RombieAI {
             );
             callbacks.onBarricadeHit?.(broken, bx, bz);
             r.targetBarricadeIndex = -1;
+          } else if (r.targetDoorIndex >= 0) {
+            const door = armory.doors[r.targetDoorIndex];
+            const dx = door ? door.x : r.x;
+            const dz = door ? door.z : r.z;
+            const broken = armory.damageDoor(
+              r.targetDoorIndex,
+              ROMBIE_AI_CONFIG.doorHitDamage
+            );
+            callbacks.onDoorHit?.(broken, dx, dz);
+            r.targetDoorIndex = -1;
           } else if (distPlayer <= ROMBIE_AI_CONFIG.attackHitRange) {
-            callbacks.onPlayerHit(r.attackDamage);
+            callbacks.onPlayerHit(r.attackDamage, r.x, r.z);
           }
         }
 
@@ -277,6 +317,7 @@ export class RombieAI {
         if (r.attackStateTimer <= 0) {
           r.attackState = 'chase';
           r.targetBarricadeIndex = -1;
+          r.targetDoorIndex = -1;
         }
         continue;
       }
@@ -287,6 +328,7 @@ export class RombieAI {
         const bar = barricades.pool[blockingBarricadeIdx];
         r.yaw = Math.atan2(bar.x - r.x, bar.z - r.z);
         r.targetBarricadeIndex = blockingBarricadeIdx;
+        r.targetDoorIndex = -1;
         r.attackState = 'windup';
         r.isWindingUp = true;
         r.attackStateTimer =
@@ -313,13 +355,46 @@ export class RombieAI {
         continue;
       }
 
-      // 2. Check player melee trigger
+      // 2. Check if blocked by an intact Armory door (30 consecutive hits to break down)
+      if (blockingDoorIdx >= 0) {
+        const door = armory.doors[blockingDoorIdx];
+        r.yaw = Math.atan2(door.x - r.x, door.z - r.z);
+        r.targetBarricadeIndex = -1;
+        r.targetDoorIndex = blockingDoorIdx;
+        r.attackState = 'windup';
+        r.isWindingUp = true;
+        r.attackStateTimer =
+          r.archetype === 'quartermaster'
+            ? ROMBIE_AI_CONFIG.windupDuration + 0.1
+            : ROMBIE_AI_CONFIG.windupDuration;
+        r.rig.flashMaterial.emissive.setHex(0x7a2b00);
+        r.targetVx = 0;
+        r.targetVz = 0;
+        r.vx = 0;
+        r.vz = 0;
+        callbacks.onRombieWindup();
+        continue;
+      }
+
+      // 3. Check player melee trigger (blocked by intact doors separating inside vs outside)
+      let hasPassableDoor = false;
+      for (let d = 0; d < armory.doors.length; d++) {
+        const door = armory.doors[d];
+        if (door.purchasedOpen || door.broken) {
+          hasPassableDoor = true;
+          break;
+        }
+      }
+      const doorSepBlocked = playerInArmory !== rombieInArmory && !hasPassableDoor;
+
       if (
+        !doorSepBlocked &&
         distPlayer <= ROMBIE_AI_CONFIG.attackTriggerRange &&
         r.attackCooldown <= 0 &&
         activePlayerAttackers < CONFIG.MAX_ATTACK_TOKENS
       ) {
         r.targetBarricadeIndex = -1;
+        r.targetDoorIndex = -1;
         r.attackState = 'windup';
         r.isWindingUp = true;
         r.attackStateTimer =
@@ -334,7 +409,7 @@ export class RombieAI {
         continue;
       }
 
-      // 3. Steer toward player (routing cleanly through Pier gate if unlocked)
+      // 4. Steer toward player (routing cleanly through Pier gate or Armory doorways)
       let goalX = playerX;
       let goalZ = playerZ;
       if (!pierUnlocked && r.x > 17.5) {
@@ -346,6 +421,10 @@ export class RombieAI {
       ) {
         goalX = 18.0;
         goalZ = Math.max(-2.2, Math.min(2.2, playerZ));
+      } else if (playerInArmory !== rombieInArmory) {
+        computeArmorySteerTarget(r.x, r.z, playerX, playerZ, armory.doors, _steerGoal);
+        goalX = _steerGoal.x;
+        goalZ = _steerGoal.z;
       }
 
       const toGoalX = goalX - r.x;
@@ -401,8 +480,20 @@ export class RombieAI {
     }
   }
 
-  public triggerHitReaction(entity: RombieEntity, isHeadshot: boolean): void {
+  public triggerHitReaction(
+    entity: RombieEntity,
+    isHeadshot: boolean,
+    knockbackX = 0,
+    knockbackZ = 0
+  ): void {
     entity.hitFlashTimer = 0.09;
+    entity.staggerTimer = 0.18;
+    entity.staggerPitch = isHeadshot ? -0.34 : -0.2;
+    entity.staggerRoll = (entity.index % 2 === 0 ? 1 : -1) * (isHeadshot ? 0.22 : 0.12);
+    if (knockbackX !== 0 || knockbackZ !== 0) {
+      entity.vx += knockbackX;
+      entity.vz += knockbackZ;
+    }
     entity.rig.flashMaterial.color.setHex(0xffffff);
     entity.rig.flashMaterial.emissive.setHex(isHeadshot ? 0x664d00 : 0x555555);
   }
