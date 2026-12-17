@@ -67,13 +67,15 @@ const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _shadowXAxis = new THREE.Vector3(1, 0, 0);
+const _shadowQuat = new THREE.Quaternion().setFromAxisAngle(_shadowXAxis, -Math.PI / 2);
 const _dir = new THREE.Vector3();
 const _color = new THREE.Color();
 
 export class ObjectPools {
   public readonly rombies: RombieEntity[] = [];
   public readonly hitboxTargets: HitboxTarget[] = [];
-  public readonly activeHitTargets: THREE.Object3D[] = [];
+  public readonly shadowInstanced: THREE.InstancedMesh;
   public readonly tracerInstanced: THREE.InstancedMesh;
   public readonly sparkInstanced: THREE.InstancedMesh;
 
@@ -96,7 +98,6 @@ export class ObjectPools {
       rig.root.visible = false;
       rig.torsoHitbox.userData.rombieIndex = i;
       rig.headHitbox.userData.rombieIndex = i;
-      rig.legsMesh.userData.rombieIndex = i;
       scene.add(rig.root);
 
       const scale = archetype === 'quartermaster' ? 1.22 : archetype === 'cutthroat' ? 0.94 : 1.0;
@@ -196,6 +197,23 @@ export class ObjectPools {
     }
     this.sparkInstanced.instanceMatrix.needsUpdate = true;
     if (this.sparkInstanced.instanceColor) this.sparkInstanced.instanceColor.needsUpdate = true;
+
+    // 4. Single InstancedMesh for all 45 Rombie contact shadows (saves 44 draw calls)
+    this.shadowInstanced = new THREE.InstancedMesh(
+      assets.shadowDiscGeo,
+      assets.shadowDiscMat,
+      CONFIG.MAX_ACTIVE_ROMBIES
+    );
+    this.shadowInstanced.frustumCulled = false;
+    this.shadowInstanced.count = CONFIG.MAX_ACTIVE_ROMBIES;
+    scene.add(this.shadowInstanced);
+
+    _scale.set(0, 0, 0);
+    _mat4.compose(_pos.set(0, -100, 0), _shadowQuat, _scale);
+    for (let i = 0; i < CONFIG.MAX_ACTIVE_ROMBIES; i++) {
+      this.shadowInstanced.setMatrixAt(i, _mat4);
+    }
+    this.shadowInstanced.instanceMatrix.needsUpdate = true;
   }
 
   public spawnRombie(
@@ -268,7 +286,8 @@ export class ObjectPools {
     hb.y = 0;
     hb.z = z;
 
-    this.rebuildHitTargets();
+    this.updateShadowInstance(chosen.index);
+    this.shadowInstanced.instanceMatrix.needsUpdate = true;
     return chosen;
   }
 
@@ -278,7 +297,6 @@ export class ObjectPools {
     entity.attackState = 'chase';
     entity.targetBarricadeIndex = -1;
     this.hitboxTargets[entity.index].active = false;
-    this.rebuildHitTargets();
   }
 
   public releaseRombie(entity: RombieEntity): void {
@@ -289,17 +307,35 @@ export class ObjectPools {
     entity.targetBarricadeIndex = -1;
     entity.rig.root.visible = false;
     this.hitboxTargets[entity.index].active = false;
-    this.rebuildHitTargets();
+    _scale.set(0, 0, 0);
+    _mat4.compose(_pos.set(0, -100, 0), _shadowQuat, _scale);
+    this.shadowInstanced.setMatrixAt(entity.index, _mat4);
+    this.shadowInstanced.instanceMatrix.needsUpdate = true;
   }
 
-  public rebuildHitTargets(): void {
-    this.activeHitTargets.length = 0;
-    for (let i = 0; i < this.rombies.length; i++) {
-      const r = this.rombies[i];
-      if (r.active && !r.isDying) {
-        this.activeHitTargets.push(r.rig.headHitbox, r.rig.torsoHitbox, r.rig.legsMesh);
-      }
+  public updateShadowInstance(index: number): void {
+    const r = this.rombies[index];
+    if (!r || !r.active) {
+      _scale.set(0, 0, 0);
+      _mat4.compose(_pos.set(0, -100, 0), _shadowQuat, _scale);
+      this.shadowInstanced.setMatrixAt(index, _mat4);
+      return;
     }
+    const baseScale = r.archetype === 'quartermaster' ? 1.24 : r.archetype === 'cutthroat' ? 0.9 : 1.0;
+    const shrink = r.isDying ? Math.max(0, 1 - r.dyingTimer / 0.35) : 1.0;
+    const s = baseScale * shrink;
+    const sy = r.x > 17.5 ? 0.032 : 0.015;
+    _pos.set(r.x, sy, r.z);
+    _scale.set(s, s, s);
+    _mat4.compose(_pos, _shadowQuat, _scale);
+    this.shadowInstanced.setMatrixAt(index, _mat4);
+  }
+
+  public syncAllShadows(): void {
+    for (let i = 0; i < this.rombies.length; i++) {
+      this.updateShadowInstance(i);
+    }
+    this.shadowInstanced.instanceMatrix.needsUpdate = true;
   }
 
   public getActiveLivingCount(): number {
@@ -427,15 +463,17 @@ export class ObjectPools {
   }
 
   public resetAll(): void {
+    _scale.set(0, 0, 0);
+    _mat4.compose(_pos.set(0, -100, 0), _shadowQuat, _scale);
     for (let i = 0; i < this.rombies.length; i++) {
       this.rombies[i].active = false;
       this.rombies[i].isDying = false;
       this.rombies[i].rig.root.visible = false;
       this.hitboxTargets[i].active = false;
+      this.shadowInstanced.setMatrixAt(i, _mat4);
     }
-    this.activeHitTargets.length = 0;
+    this.shadowInstanced.instanceMatrix.needsUpdate = true;
 
-    _scale.set(0, 0, 0);
     _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
     for (let i = 0; i < CONFIG.MAX_TRACERS; i++) {
       this.tracers[i].active = false;

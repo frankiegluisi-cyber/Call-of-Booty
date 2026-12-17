@@ -19,6 +19,7 @@ import {
   hudSnapshotsEqual,
   resolveArenaMovement,
   startWeaponReload,
+  tryBuyIronKraken,
   tryBuySmgOrAmmo,
   tryUnlockPier,
 } from './state';
@@ -180,4 +181,29 @@ test('HUD snapshot diff equality skips redundant updates and detects value chang
   state.doubloons = 10;
   const s3 = buildHudSnapshot(state, null, false, 60, 44, 3, null, null, 'touch', true, false, 1.2, false);
   assert.equal(hudSnapshotsEqual(s1, s3), false);
+});
+
+test('Iron Kraken Rum perk rejects insufficient Doubloons, raises maxHp/hp to 160, blocks double-buy, and resets', () => {
+  const state = createInitialGameState();
+  state.phase = 'playing';
+  state.hp = 45;
+
+  awardDoubloons(state, 1999);
+  assert.equal(tryBuyIronKraken(state), 'insufficient');
+  assert.equal(state.hasIronKraken, false);
+  assert.equal(state.maxHp, CONFIG.PLAYER_MAX_HP);
+
+  awardDoubloons(state, 501); // 2500 total
+  assert.equal(tryBuyIronKraken(state), 'bought');
+  assert.equal(state.doubloons, 500);
+  assert.equal(state.hasIronKraken, true);
+  assert.equal(state.maxHp, 160);
+  assert.equal(state.hp, 160);
+  assert.equal(tryBuyIronKraken(state), 'already');
+  assert.equal(state.doubloons, 500);
+
+  const reset = createInitialGameState();
+  assert.equal(reset.hasIronKraken, false);
+  assert.equal(reset.maxHp, CONFIG.PLAYER_MAX_HP);
+  assert.equal(reset.hp, CONFIG.PLAYER_MAX_HP);
 });

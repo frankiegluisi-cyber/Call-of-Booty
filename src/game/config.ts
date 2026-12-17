@@ -26,7 +26,7 @@ export interface RectObstacle {
   minZ: number;
   maxZ: number;
   height: number;
-  kind: 'container' | 'crate' | 'debris' | 'railing';
+  kind: 'container' | 'crate' | 'debris' | 'railing' | 'perk';
   requiresPierUnlocked?: boolean;
   blocksUntilPierUnlocked?: boolean;
   color?: number;
@@ -74,10 +74,13 @@ export const CONFIG = {
   SMG_BUY_COST: 1000,
   SMG_AMMO_COST: 500,
   PIER_GATE_COST: 750,
+  PERK_JUGG_COST: 2000,
+  PERK_JUGG_MAX_HP: 160,
   INTERACT_RANGE: 3.4,
 
   WALL_BUY_POS: { x: -8.5, y: 1.15, z: 5.2 },
   PIER_GATE_POS: { x: 18.0, y: 1.2, z: 0.0 },
+  PERK_JUGG_POS: { x: 11.8, y: 1.15, z: -2.0 },
 
   // Playable bounds
   COURTYARD_BOUNDS: { minX: -17.5, maxX: 17.5, minZ: -17.5, maxZ: 17.5 },
@@ -234,6 +237,16 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     height: 2.4,
     kind: 'debris',
     blocksUntilPierUnlocked: true,
+  },
+  // Iron Kraken Rum Perk Machine (North-East courtyard lane)
+  {
+    id: 'perk_iron_kraken',
+    minX: 11.2,
+    maxX: 12.4,
+    minZ: -2.6,
+    maxZ: -1.4,
+    height: 2.35,
+    kind: 'perk',
   },
   // Pier extension cover crate (reachable once pier unlocks)
   {

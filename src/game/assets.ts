@@ -8,9 +8,9 @@ export interface RombieRig {
   headGroup: THREE.Group;
   torsoHitbox: THREE.Mesh;
   headHitbox: THREE.Mesh;
+  eyesMesh: THREE.Mesh;
   armL: THREE.Mesh;
   armR: THREE.Mesh;
-  legsMesh: THREE.Mesh;
   flashMaterial: THREE.MeshLambertMaterial;
   baseSkinColor: number;
   baseCoatColor: number;
@@ -26,50 +26,43 @@ export interface ArenaBuildResult {
   debrisGateGroup: THREE.Group;
   pierCoverGroup: THREE.Group;
   wallBuyIndicator: THREE.Mesh;
+  perkBeacon: THREE.Mesh | null;
   collidableMeshes: THREE.Object3D[];
   waterMesh: THREE.Mesh;
   lanternFlames: THREE.Mesh[];
   galleonGroup: THREE.Group;
 }
 
+const ARCHETYPE_COLORS: Record<RombieArchetype, { coat: number; skin: number }> = {
+  deckhand: { coat: 0x243b46, skin: 0x56795f },
+  cutthroat: { coat: 0x5c2323, skin: 0x62805e },
+  quartermaster: { coat: 0x2f2544, skin: 0x4b6e58 },
+};
+
 export class AssetFactory {
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
 
-  // Shared Rombie geometries
-  private rombieTorsoGeo: THREE.BoxGeometry;
-  private rombieHeadGeo: THREE.BoxGeometry;
-  private rombieArmGeo: THREE.BoxGeometry;
-  private rombieLegGeo: THREE.BoxGeometry;
-  private rombieHatBrimGeo: THREE.CylinderGeometry;
-  private rombieHatCrownGeo: THREE.BoxGeometry;
-  private rombieBandanaGeo: THREE.BoxGeometry;
-  private rombieEyeGeo: THREE.BoxGeometry;
-  private shadowDiscGeo: THREE.CircleGeometry;
+  // Shared Rombie merged geometries & instanced contact shadow assets
+  public readonly shadowDiscGeo: THREE.CircleGeometry;
+  public readonly shadowDiscMat: THREE.MeshBasicMaterial;
 
-  private shadowDiscMat: THREE.MeshBasicMaterial;
+  private rombieBodyGeos: Record<RombieArchetype, THREE.BufferGeometry>;
+  private rombieHeadGeos: Record<RombieArchetype, THREE.BufferGeometry>;
+  private rombieEyesGeo: THREE.BufferGeometry;
+  private rombieArmGeo: THREE.BoxGeometry;
+
   private rombieEyeMat: THREE.MeshBasicMaterial;
-  private rombiePantsMat: THREE.MeshLambertMaterial;
-  private rombieBandanaMat: THREE.MeshLambertMaterial;
-  private rombieHatMat: THREE.MeshLambertMaterial;
+  private rombieHeadMat: THREE.MeshLambertMaterial;
+  private rombieSkinMats: Record<RombieArchetype, THREE.MeshLambertMaterial>;
 
   private maxAnisotropy: number;
 
   constructor(maxAnisotropy = 4) {
     this.maxAnisotropy = Math.max(1, maxAnisotropy);
 
-    // Pre-build shared Rombie geometries
-    this.rombieTorsoGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.78, 0.36));
-    this.rombieHeadGeo = this.trackGeo(new THREE.BoxGeometry(0.4, 0.42, 0.4));
-    this.rombieArmGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.68, 0.18));
-    this.rombieLegGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 0.68, 0.26));
-    this.rombieHatBrimGeo = this.trackGeo(new THREE.CylinderGeometry(0.36, 0.38, 0.05, 6));
-    this.rombieHatCrownGeo = this.trackGeo(new THREE.BoxGeometry(0.38, 0.2, 0.38));
-    this.rombieBandanaGeo = this.trackGeo(new THREE.BoxGeometry(0.43, 0.12, 0.43));
-    this.rombieEyeGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.05, 0.04));
     this.shadowDiscGeo = this.trackGeo(new THREE.CircleGeometry(0.48, 12));
-
     this.shadowDiscMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: this.createContactShadowTexture(),
@@ -78,18 +71,96 @@ export class AssetFactory {
         depthWrite: false,
       })
     );
+
+    this.rombieArmGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.68, 0.18));
     this.rombieEyeMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.CURSED_EMERALD })
     );
-    this.rombiePantsMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0x1d232b, flatShading: true })
+    this.rombieHeadMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true })
     );
-    this.rombieBandanaMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0x9e2a2b, flatShading: true })
-    );
-    this.rombieHatMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0x201a16, flatShading: true })
-    );
+    this.rombieSkinMats = {
+      deckhand: this.trackMat(
+        new THREE.MeshLambertMaterial({ color: ARCHETYPE_COLORS.deckhand.skin, flatShading: true })
+      ),
+      cutthroat: this.trackMat(
+        new THREE.MeshLambertMaterial({ color: ARCHETYPE_COLORS.cutthroat.skin, flatShading: true })
+      ),
+      quartermaster: this.trackMat(
+        new THREE.MeshLambertMaterial({ color: ARCHETYPE_COLORS.quartermaster.skin, flatShading: true })
+      ),
+    };
+
+    // Merged eyes (1 draw call for both glowing eyes)
+    const eyeL = new THREE.BoxGeometry(0.08, 0.05, 0.04);
+    eyeL.translate(-0.09, 0.24, 0.2);
+    const eyeR = new THREE.BoxGeometry(0.08, 0.05, 0.04);
+    eyeR.translate(0.09, 0.24, 0.2);
+    this.rombieEyesGeo = this.mergeAndTrack([eyeL, eyeR]);
+
+    // Pre-build merged vertex-color torso+legs & head+headwear per archetype
+    const buildBodyGeo = (coatHex: number): THREE.BufferGeometry => {
+      const torsoRaw = new THREE.BoxGeometry(0.62, 0.78, 0.36);
+      torsoRaw.translate(0, 1.06, 0);
+      const legRaw = new THREE.BoxGeometry(0.46, 0.68, 0.26);
+      legRaw.translate(0, 0.34, 0);
+
+      const torsoCol = this.colorizeGeometry(torsoRaw, coatHex);
+      const legCol = this.colorizeGeometry(legRaw, 0x1d232b);
+      torsoRaw.dispose();
+      legRaw.dispose();
+      return this.mergeAndTrack([torsoCol, legCol]);
+    };
+
+    const buildHeadGeo = (variant: RombieArchetype, skinHex: number): THREE.BufferGeometry => {
+      const headRaw = new THREE.BoxGeometry(0.4, 0.42, 0.4);
+      headRaw.translate(0, 0.21, 0);
+      const parts: THREE.BufferGeometry[] = [this.colorizeGeometry(headRaw, skinHex)];
+      headRaw.dispose();
+
+      if (variant === 'quartermaster') {
+        const brimRaw = new THREE.CylinderGeometry(0.36, 0.38, 0.05, 6);
+        brimRaw.translate(0, 0.43, 0);
+        const crownRaw = new THREE.BoxGeometry(0.38, 0.2, 0.38);
+        crownRaw.translate(0, 0.54, 0);
+        parts.push(this.colorizeGeometry(brimRaw, 0x201a16));
+        parts.push(this.colorizeGeometry(crownRaw, 0x201a16));
+        brimRaw.dispose();
+        crownRaw.dispose();
+      } else {
+        const bandanaRaw = new THREE.BoxGeometry(0.43, 0.12, 0.43);
+        bandanaRaw.translate(0, 0.37, 0);
+        parts.push(this.colorizeGeometry(bandanaRaw, 0x9e2a2b));
+        bandanaRaw.dispose();
+      }
+      return this.mergeAndTrack(parts);
+    };
+
+    this.rombieBodyGeos = {
+      deckhand: buildBodyGeo(ARCHETYPE_COLORS.deckhand.coat),
+      cutthroat: buildBodyGeo(ARCHETYPE_COLORS.cutthroat.coat),
+      quartermaster: buildBodyGeo(ARCHETYPE_COLORS.quartermaster.coat),
+    };
+    this.rombieHeadGeos = {
+      deckhand: buildHeadGeo('deckhand', ARCHETYPE_COLORS.deckhand.skin),
+      cutthroat: buildHeadGeo('cutthroat', ARCHETYPE_COLORS.cutthroat.skin),
+      quartermaster: buildHeadGeo('quartermaster', ARCHETYPE_COLORS.quartermaster.skin),
+    };
+  }
+
+  private colorizeGeometry(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+    const nonIdx = geo.index ? geo.toNonIndexed() : geo.clone();
+    const pos = nonIdx.getAttribute('position');
+    const colors = new Float32Array(pos.count * 3);
+    const c = new THREE.Color(hex);
+    for (let i = 0; i < pos.count; i++) {
+      const i3 = i * 3;
+      colors[i3] = c.r;
+      colors[i3 + 1] = c.g;
+      colors[i3 + 2] = c.b;
+    }
+    nonIdx.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return nonIdx;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -115,22 +186,15 @@ export class AssetFactory {
     return t;
   }
 
-  private createCobbleTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  private createCobbleTextures(): { map: THREE.CanvasTexture } {
     const size = 256;
     const colorCanvas = document.createElement('canvas');
     colorCanvas.width = size;
     colorCanvas.height = size;
     const ctx = colorCanvas.getContext('2d')!;
 
-    const bumpCanvas = document.createElement('canvas');
-    bumpCanvas.width = size;
-    bumpCanvas.height = size;
-    const bctx = bumpCanvas.getContext('2d')!;
-
     ctx.fillStyle = '#1b2229';
     ctx.fillRect(0, 0, size, size);
-    bctx.fillStyle = '#202020';
-    bctx.fillRect(0, 0, size, size);
 
     const rows = 8;
     const cols = 6;
@@ -146,10 +210,6 @@ export class AssetFactory {
         const greenTint = 4 + ((r + c) % 5);
         ctx.fillStyle = `rgb(${shade}, ${shade + greenTint + 4}, ${shade + 10})`;
         ctx.fillRect(x + 2, y + 2, cellW - 4, cellH - 4);
-
-        const bVal = 155 + ((r * 13 + c * 29) % 70);
-        bctx.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
-        bctx.fillRect(x + 2, y + 2, cellW - 4, cellH - 4);
       }
     }
 
@@ -160,31 +220,18 @@ export class AssetFactory {
     map.repeat.set(9, 9);
     map.anisotropy = this.maxAnisotropy;
 
-    const bumpMap = this.trackTex(new THREE.CanvasTexture(bumpCanvas));
-    bumpMap.wrapS = THREE.RepeatWrapping;
-    bumpMap.wrapT = THREE.RepeatWrapping;
-    bumpMap.repeat.set(9, 9);
-    bumpMap.anisotropy = this.maxAnisotropy;
-
-    return { map, bumpMap };
+    return { map };
   }
 
-  private createPlankTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  private createPlankTextures(): { map: THREE.CanvasTexture } {
     const size = 256;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d')!;
 
-    const bc = document.createElement('canvas');
-    bc.width = size;
-    bc.height = size;
-    const bctx = bc.getContext('2d')!;
-
     ctx.fillStyle = '#2b1e14';
     ctx.fillRect(0, 0, size, size);
-    bctx.fillStyle = '#282828';
-    bctx.fillRect(0, 0, size, size);
 
     const planks = 6;
     const pw = size / planks;
@@ -192,9 +239,6 @@ export class AssetFactory {
       const shade = 70 + ((i * 23) % 24);
       ctx.fillStyle = `rgb(${shade + 18}, ${shade}, ${shade - 18})`;
       ctx.fillRect(i * pw + 2, 0, pw - 4, size);
-
-      bctx.fillStyle = `rgb(185, 185, 185)`;
-      bctx.fillRect(i * pw + 2, 0, pw - 4, size);
 
       // Subtle wood grain lines
       ctx.fillStyle = 'rgba(20, 12, 6, 0.25)';
@@ -210,31 +254,7 @@ export class AssetFactory {
     map.repeat.set(4, 3);
     map.anisotropy = this.maxAnisotropy;
 
-    const bumpMap = this.trackTex(new THREE.CanvasTexture(bc));
-    bumpMap.wrapS = THREE.RepeatWrapping;
-    bumpMap.wrapT = THREE.RepeatWrapping;
-    bumpMap.repeat.set(4, 3);
-    bumpMap.anisotropy = this.maxAnisotropy;
-
-    return { map, bumpMap };
-  }
-
-  private createCorrugatedBump(): THREE.CanvasTexture {
-    const size = 128;
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const ctx = c.getContext('2d')!;
-    for (let x = 0; x < size; x++) {
-      const v = Math.floor(128 + Math.sin((x / size) * Math.PI * 16) * 95);
-      ctx.fillStyle = `rgb(${v},${v},${v})`;
-      ctx.fillRect(x, 0, 1, size);
-    }
-    const tex = this.trackTex(new THREE.CanvasTexture(c));
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3, 1);
-    return tex;
+    return { map };
   }
 
   private createContactShadowTexture(): THREE.CanvasTexture {
@@ -279,6 +299,35 @@ export class AssetFactory {
     return tex;
   }
 
+  private createPerkSignTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#24080d';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = '#d4a442';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 240, 112);
+
+    ctx.fillStyle = '#ff6b6b';
+    ctx.font = 'bold 24px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('IRON KRAKEN RUM', 128, 46);
+
+    ctx.fillStyle = '#f4ead2';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText('MAX HP -> 160', 128, 76);
+
+    ctx.fillStyle = '#f4be42';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('2,000 DOUBLOONS', 128, 104);
+
+    const tex = this.trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   public createRombieMesh(variant: RombieArchetype = 'deckhand'): RombieRig {
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
@@ -291,40 +340,21 @@ export class AssetFactory {
       variant === 'quartermaster' ? 1.2 : variant === 'cutthroat' ? 0.92 : 1.0
     );
 
-    const baseCoatColor =
-      variant === 'quartermaster' ? 0x2f2544 : variant === 'cutthroat' ? 0x5c2323 : 0x243b46;
-    const baseSkinColor =
-      variant === 'quartermaster' ? 0x4b6e58 : variant === 'cutthroat' ? 0x62805e : 0x56795f;
+    const baseCoatColor = 0xffffff;
+    const baseSkinColor = ARCHETYPE_COLORS[variant].skin;
+    const skinMat = this.rombieSkinMats[variant];
 
-    // Shared per-slot low-poly Lambert material for torso+head flash feedback
+    // Per-slot Lambert material with vertexColors for coat+legs hit flash feedback
     const flashMaterial = this.trackMat(
       new THREE.MeshLambertMaterial({
         color: baseCoatColor,
         flatShading: true,
-      })
-    );
-    const skinMat = this.trackMat(
-      new THREE.MeshLambertMaterial({
-        color: baseSkinColor,
-        flatShading: true,
+        vertexColors: true,
       })
     );
 
-    // Contact shadow disc grounded at y=0.015
-    const shadow = new THREE.Mesh(this.shadowDiscGeo, this.shadowDiscMat);
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.015;
-    root.add(shadow);
-
-    // Legs (bottom at y=0, center at 0.34)
-    const legsMesh = new THREE.Mesh(this.rombieLegGeo, this.rombiePantsMat);
-    legsMesh.position.y = 0.34;
-    legsMesh.userData = { rombieIndex: -1, hitzone: 'torso' };
-    bodyPivot.add(legsMesh);
-
-    // Torso (center at 1.06)
-    const torsoHitbox = new THREE.Mesh(this.rombieTorsoGeo, flashMaterial);
-    torsoHitbox.position.y = 1.06;
+    // Merged Torso + Legs (single mesh)
+    const torsoHitbox = new THREE.Mesh(this.rombieBodyGeos[variant], flashMaterial);
     torsoHitbox.userData = { rombieIndex: -1, hitzone: 'torso' };
     bodyPivot.add(torsoHitbox);
 
@@ -333,35 +363,16 @@ export class AssetFactory {
     headGroup.position.set(0, 1.46, 0);
     bodyPivot.add(headGroup);
 
-    const headHitbox = new THREE.Mesh(this.rombieHeadGeo, skinMat);
-    headHitbox.position.y = 0.21;
+    // Merged Head + Hat/Bandana (single mesh, shared material)
+    const headHitbox = new THREE.Mesh(this.rombieHeadGeos[variant], this.rombieHeadMat);
     headHitbox.userData = { rombieIndex: -1, hitzone: 'head' };
     headGroup.add(headHitbox);
 
-    // Cursed glowing eyes facing +Z (Rombie forward)
-    const eyeL = new THREE.Mesh(this.rombieEyeGeo, this.rombieEyeMat);
-    eyeL.position.set(-0.09, 0.24, 0.2);
-    headGroup.add(eyeL);
+    // Merged glowing eyes (single mesh for both eyes)
+    const eyesMesh = new THREE.Mesh(this.rombieEyesGeo, this.rombieEyeMat);
+    headGroup.add(eyesMesh);
 
-    const eyeR = new THREE.Mesh(this.rombieEyeGeo, this.rombieEyeMat);
-    eyeR.position.set(0.09, 0.24, 0.2);
-    headGroup.add(eyeR);
-
-    // Archetype silhouette headwear
-    if (variant === 'quartermaster') {
-      const brim = new THREE.Mesh(this.rombieHatBrimGeo, this.rombieHatMat);
-      brim.position.y = 0.43;
-      headGroup.add(brim);
-      const crown = new THREE.Mesh(this.rombieHatCrownGeo, this.rombieHatMat);
-      crown.position.y = 0.54;
-      headGroup.add(crown);
-    } else {
-      const bandana = new THREE.Mesh(this.rombieBandanaGeo, this.rombieBandanaMat);
-      bandana.position.y = 0.37;
-      headGroup.add(bandana);
-    }
-
-    // Outstretched zombie arms pivoted at shoulders
+    // Outstretched zombie arms pivoted at shoulders (shared skin material per archetype)
     const armL = new THREE.Mesh(this.rombieArmGeo, skinMat);
     armL.position.set(-0.42, 1.24, 0.24);
     armL.rotation.x = -Math.PI / 2.4;
@@ -378,9 +389,9 @@ export class AssetFactory {
       headGroup,
       torsoHitbox,
       headHitbox,
+      eyesMesh,
       armL,
       armR,
-      legsMesh,
       flashMaterial,
       baseSkinColor,
       baseCoatColor,
@@ -391,13 +402,28 @@ export class AssetFactory {
     const root = new THREE.Group();
 
     const steelMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x353c45, roughness: 0.3, metalness: 0.85 })
+      new THREE.MeshPhongMaterial({
+        color: 0x4b5563,
+        specular: 0xb6c8de,
+        emissive: 0x10141a,
+        shininess: 65,
+      })
     );
     const brassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xd4a442, roughness: 0.25, metalness: 0.9 })
+      new THREE.MeshPhongMaterial({
+        color: 0xe6b64c,
+        specular: 0xffebb0,
+        emissive: 0x261a04,
+        shininess: 80,
+      })
     );
     const woodMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x5d371e, roughness: 0.72, metalness: 0.05 })
+      new THREE.MeshPhongMaterial({
+        color: 0x7c4a2a,
+        specular: 0x4a2f1c,
+        emissive: 0x140a04,
+        shininess: 12,
+      })
     );
     const flashMat = this.trackMat(
       new THREE.MeshBasicMaterial({
@@ -495,7 +521,7 @@ export class AssetFactory {
 
     const cobble = this.createCobbleTextures();
     const plank = this.createPlankTextures();
-    const corrugatedBump = this.createCorrugatedBump();
+    let perkBeacon: THREE.Mesh | null = null;
 
     // 1. Extended Moonlit Ocean Water (horizon continuity)
     const waterGeo = this.trackGeo(new THREE.PlaneGeometry(240, 240));
@@ -696,6 +722,67 @@ export class AssetFactory {
         barrel2.position.set(cx + 0.25, 0.55, cz + 1.5);
         debrisGateGroup.add(barrel2);
         collidableMeshes.push(cross1);
+      } else if (obs.kind === 'perk') {
+        // Low-poly crimson & brass Iron Kraken Rum Perk Machine facing west toward courtyard center
+        const perkGroup = new THREE.Group();
+        perkGroup.position.set(cx, 0, cz);
+        perkGroup.rotation.y = -Math.PI / 2;
+
+        const crimsonMat = this.trackMat(
+          new THREE.MeshLambertMaterial({
+            color: 0xa11d2d,
+            emissive: 0x1a0307,
+            flatShading: true,
+          })
+        );
+        const brassPerkMat = this.trackMat(
+          new THREE.MeshLambertMaterial({
+            color: 0xe2b249,
+            emissive: 0x1f1504,
+            flatShading: true,
+          })
+        );
+        const signMat = this.trackMat(
+          new THREE.MeshBasicMaterial({ map: this.createPerkSignTexture() })
+        );
+
+        const body = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(w * 0.92, 1.88, d * 0.88)),
+          crimsonMat
+        );
+        body.position.set(0, 0.94, 0);
+        perkGroup.add(body);
+        collidableMeshes.push(body);
+
+        const trimBase = new THREE.BoxGeometry(w * 1.0, 0.22, d * 0.96);
+        trimBase.translate(0, 0.11, 0);
+        const trimCrown = new THREE.BoxGeometry(w * 1.02, 0.24, d * 0.98);
+        trimCrown.translate(0, 1.98, 0);
+        const kegFlask = new THREE.CylinderGeometry(0.18, 0.2, 0.36, 8);
+        kegFlask.translate(0, 2.24, 0);
+        const brassMesh = new THREE.Mesh(
+          this.mergeAndTrack([trimBase, trimCrown, kegFlask]),
+          brassPerkMat
+        );
+        perkGroup.add(brassMesh);
+
+        const plaque = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(0.88, 0.44)),
+          signMat
+        );
+        plaque.position.set(0, 1.42, d * 0.445);
+        perkGroup.add(plaque);
+
+        const beaconMat = this.trackMat(
+          new THREE.MeshBasicMaterial({ color: 0xff4d5a })
+        );
+        perkBeacon = new THREE.Mesh(
+          this.trackGeo(new THREE.OctahedronGeometry(0.22, 0)),
+          beaconMat
+        );
+        perkBeacon.position.set(cx, 2.66, cz);
+        group.add(perkBeacon);
+        group.add(perkGroup);
       }
     }
 
@@ -818,13 +905,13 @@ export class AssetFactory {
     galleonGroup.add(sternLantern);
 
     group.add(galleonGroup);
-    void corrugatedBump;
 
     return {
       group,
       debrisGateGroup,
       pierCoverGroup,
       wallBuyIndicator,
+      perkBeacon,
       collidableMeshes,
       waterMesh,
       lanternFlames,

@@ -530,6 +530,17 @@ export const GameHud: React.FC<HudProps> = ({
                 </span>
               </span>
               <span className="text-[#3a4b5c] leading-none">|</span>
+              {hud.hasIronKraken && (
+                <>
+                  <span
+                    data-testid="perk-badge-jugg"
+                    className="px-1.5 py-0.5 rounded-full bg-[#7a1622e0] border border-[#d4a442] text-[9px] font-black tracking-wider text-[#f4be42] leading-none"
+                  >
+                    IK
+                  </span>
+                  <span className="text-[#3a4b5c] leading-none">|</span>
+                </>
+              )}
               <button
                 type="button"
                 tabIndex={-1}
@@ -564,6 +575,14 @@ export const GameHud: React.FC<HudProps> = ({
                   {hud.rombiesRemaining} LEFT
                 </span>
               </div>
+              {hud.hasIronKraken && (
+                <div
+                  data-testid="perk-badge-jugg"
+                  className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#7a1622d9] border border-[#d4a442] text-[10px] font-black uppercase tracking-wider text-[#f4be42]"
+                >
+                  <span>Iron Kraken ({hud.maxHp} HP)</span>
+                </div>
+              )}
             </div>
           )}
 

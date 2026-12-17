@@ -163,6 +163,8 @@ export class RombieAI {
         }
       }
     }
+
+    pools.syncAllShadows();
   }
 
   private stepAiTick(

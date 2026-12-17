@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ARENA_OBSTACLES, CONFIG, ROMBIE_SPAWN_POINTS, WEAPONS, WeaponId } from './config';
 import {
   applyDamageToPlayer,
@@ -18,6 +17,7 @@ import {
   pickRombieArchetype,
   resolveArenaMovement,
   startWeaponReload,
+  tryBuyIronKraken,
   tryBuySmgOrAmmo,
   tryUnlockPier,
 } from './state';
@@ -90,7 +90,6 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private envTexture: THREE.Texture;
 
   private assets: AssetFactory;
   private arena: ArenaBuildResult;
@@ -201,15 +200,10 @@ export class GameEngine {
     this.renderer.domElement.setAttribute('data-testid', 'game-canvas');
     container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, Camera, FogExp2 & RoomEnvironment
+    // 2. Scene, Camera & FogExp2 (zero PMREM overhead)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(CONFIG.COLORS.SKY_FOG);
     this.scene.fog = new THREE.FogExp2(CONFIG.COLORS.SKY_FOG, 0.022);
-
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = this.envTexture;
-    pmrem.dispose();
 
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(CONFIG.FOV_HIP, aspect, 0.08, 180);
@@ -218,14 +212,14 @@ export class GameEngine {
 
     // 3. Strictly 2 Lights (HemisphereLight + 1 DirectionalLight, NO shadow maps)
     const hemiLight = new THREE.HemisphereLight(
-      CONFIG.COLORS.HEMI_SKY,
-      CONFIG.COLORS.HEMI_GROUND,
-      0.85
+      0x8ab4de,
+      0x404a57,
+      1.55
     );
     this.scene.add(hemiLight);
 
-    const moonLight = new THREE.DirectionalLight(CONFIG.COLORS.MOON_LIGHT, 1.35);
-    moonLight.position.set(18, 28, -14);
+    const moonLight = new THREE.DirectionalLight(CONFIG.COLORS.MOON_LIGHT, 1.65);
+    moonLight.position.set(16, 28, -14);
     moonLight.castShadow = false;
     this.scene.add(moonLight);
 
@@ -779,7 +773,7 @@ export class GameEngine {
     itemName: string | null;
     cost: number | null;
     affordable: boolean;
-    kind: 'wallbuy' | 'gate' | null;
+    kind: 'wallbuy' | 'gate' | 'perk' | null;
   } {
     if (this.state.phase !== 'playing') {
       return { prompt: null, itemName: null, cost: null, affordable: false, kind: null };
@@ -817,6 +811,27 @@ export class GameEngine {
       };
     }
 
+    const dxPerk = this.playerX - CONFIG.PERK_JUGG_POS.x;
+    const dzPerk = this.playerZ - CONFIG.PERK_JUGG_POS.z;
+    if (dxPerk * dxPerk + dzPerk * dzPerk <= CONFIG.INTERACT_RANGE * CONFIG.INTERACT_RANGE) {
+      if (!this.state.hasIronKraken) {
+        return {
+          prompt: `[F] Drink Iron Kraken Rum (${CONFIG.PERK_JUGG_MAX_HP} HP) — ${CONFIG.PERK_JUGG_COST} Doubloons`,
+          itemName: 'Iron Kraken',
+          cost: CONFIG.PERK_JUGG_COST,
+          affordable: this.state.doubloons >= CONFIG.PERK_JUGG_COST,
+          kind: 'perk',
+        };
+      }
+      return {
+        prompt: `Iron Kraken Rum Active (${CONFIG.PERK_JUGG_MAX_HP} Max HP)`,
+        itemName: 'Iron Kraken',
+        cost: null,
+        affordable: true,
+        kind: 'perk',
+      };
+    }
+
     if (!this.state.pierUnlocked) {
       const dxGate = this.playerX - CONFIG.PIER_GATE_POS.x;
       const dzGate = this.playerZ - CONFIG.PIER_GATE_POS.z;
@@ -851,6 +866,19 @@ export class GameEngine {
           CONFIG.WALL_BUY_POS.z,
           10,
           CONFIG.COLORS.CURSED_EMERALD
+        );
+        this.pushHudSnapshot();
+      }
+    } else if (ctx.kind === 'perk') {
+      const res = tryBuyIronKraken(this.state);
+      if (res === 'bought') {
+        this.audio.playPerkPurchase();
+        this.pools.spawnSparks(
+          CONFIG.PERK_JUGG_POS.x,
+          1.5,
+          CONFIG.PERK_JUGG_POS.z,
+          16,
+          0xff4d5a
         );
         this.pushHudSnapshot();
       }
@@ -1053,9 +1081,12 @@ export class GameEngine {
       this.fpsFrameCount = 0;
     }
 
-    // Ambient world animation (water shimmer, lantern flicker, galleon bob)
+    // Ambient world animation (water shimmer, lantern flicker, galleon bob, perk beacon spin)
     this.arena.waterMesh.position.y = -0.75 + Math.sin(this.elapsedTime * 1.1) * 0.06;
     this.arena.galleonGroup.rotation.z = Math.sin(this.elapsedTime * 0.8) * 0.025;
+    if (this.arena.perkBeacon) {
+      this.arena.perkBeacon.rotation.y = this.elapsedTime * 1.4;
+    }
     for (let i = 0; i < this.arena.lanternFlames.length; i++) {
       const s = 0.9 + Math.sin(this.elapsedTime * 8 + i * 1.7) * 0.14;
       this.arena.lanternFlames[i].scale.setScalar(s);
@@ -1451,7 +1482,6 @@ export class GameEngine {
     this.pools.dispose();
     this.assets.dispose();
     this.audio.dispose();
-    this.envTexture.dispose();
     this.renderer.dispose();
 
     if (this.renderer.domElement.parentNode === this.container) {

@@ -55,6 +55,7 @@ export interface HudSnapshot {
   reloadProgress: number;
   isAds: boolean;
   pierUnlocked: boolean;
+  hasIronKraken: boolean;
   interactPrompt: string | null;
   interactItemName: string | null;
   interactCost: number | null;
@@ -104,6 +105,7 @@ export interface GameState {
   isReloading: boolean;
   isAds: boolean;
   pierUnlocked: boolean;
+  hasIronKraken: boolean;
   hitstopTimer: number;
   cameraTrauma: number;
   hitmarkerTimer: number;
@@ -143,6 +145,7 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     isReloading: false,
     isAds: false,
     pierUnlocked: false,
+    hasIronKraken: false,
     hitstopTimer: 0,
     cameraTrauma: 0,
     hitmarkerTimer: 0,
@@ -284,6 +287,16 @@ export function tryUnlockPier(state: GameState): 'unlocked' | 'already' | 'insuf
   state.doubloons -= CONFIG.PIER_GATE_COST;
   state.pierUnlocked = true;
   return 'unlocked';
+}
+
+export function tryBuyIronKraken(state: GameState): 'bought' | 'already' | 'insufficient' {
+  if (state.hasIronKraken) return 'already';
+  if (state.doubloons < CONFIG.PERK_JUGG_COST) return 'insufficient';
+  state.doubloons -= CONFIG.PERK_JUGG_COST;
+  state.hasIronKraken = true;
+  state.maxHp = CONFIG.PERK_JUGG_MAX_HP;
+  state.hp = CONFIG.PERK_JUGG_MAX_HP;
+  return 'bought';
 }
 
 export interface CirclePushResult {
@@ -615,6 +628,7 @@ export function buildHudSnapshot(
     reloadProgress: reloadStep,
     isAds: state.isAds,
     pierUnlocked: state.pierUnlocked,
+    hasIronKraken: state.hasIronKraken,
     interactPrompt,
     interactItemName,
     interactCost,
@@ -645,6 +659,7 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
   return (
     a.phase === b.phase &&
     a.hp === b.hp &&
+    a.maxHp === b.maxHp &&
     a.stamina === b.stamina &&
     a.doubloons === b.doubloons &&
     a.wave === b.wave &&
@@ -660,6 +675,7 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.reloadProgress === b.reloadProgress &&
     a.isAds === b.isAds &&
     a.pierUnlocked === b.pierUnlocked &&
+    a.hasIronKraken === b.hasIronKraken &&
     a.interactPrompt === b.interactPrompt &&
     a.interactItemName === b.interactItemName &&
     a.interactCost === b.interactCost &&
