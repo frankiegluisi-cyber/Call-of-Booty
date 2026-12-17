@@ -1,0 +1,1075 @@
+import React, { useEffect, useRef } from 'react';
+import {
+  computeVirtualJoystick,
+  ControlMode,
+  createOpenTouchGestureState,
+  handleOpenTouchDown,
+  handleOpenTouchHoldTimer,
+  handleOpenTouchMove,
+  handleOpenTouchUp,
+  HudSnapshot,
+  OpenTouchGestureState,
+  TOUCH_GESTURE_HOLD_FIRE_MS,
+} from './state';
+import { CONFIG, WeaponId, WEAPONS } from './config';
+
+interface HudProps {
+  hud: HudSnapshot;
+  onStart: () => void;
+  onResume: () => void;
+  onRestart: () => void;
+  onReturnTitle: () => void;
+  onToggleMute: () => void;
+  onTogglePerf: () => void;
+  onToggleFullscreen: () => void;
+  onPause: () => void;
+  onSelectWeapon: (id: WeaponId) => void;
+  onSetControlMode: (mode: ControlMode) => void;
+  onSetSensitivity: (val: number) => void;
+  onTouchMove: (moveX: number, moveY: number, sprint: boolean) => void;
+  onTouchLook: (dx: number, dy: number) => void;
+  onTouchFire: (held: boolean) => void;
+  onTouchTapFire: () => void;
+  onToggleAds: () => void;
+  onTriggerJump: () => void;
+  onTriggerReload: () => void;
+  onTriggerInteract: () => void;
+}
+
+const FullscreenIcon: React.FC<{ active: boolean; className?: string }> = ({
+  active,
+  className = 'w-4 h-4',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    className={`${className} fill-none stroke-current`}
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    {active ? (
+      <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+    ) : (
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    )}
+  </svg>
+);
+
+export const GameHud: React.FC<HudProps> = ({
+  hud,
+  onStart,
+  onResume,
+  onRestart,
+  onReturnTitle,
+  onToggleMute,
+  onTogglePerf,
+  onToggleFullscreen,
+  onPause,
+  onSelectWeapon,
+  onSetControlMode,
+  onSetSensitivity,
+  onTouchMove,
+  onTouchLook,
+  onTouchFire,
+  onTouchTapFire,
+  onToggleAds,
+  onTriggerJump,
+  onTriggerReload,
+  onTriggerInteract,
+}) => {
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
+  const stamPct = Math.max(0, Math.min(100, (hud.stamina / hud.maxStamina) * 100));
+  const activeAmmo = hud.weaponAmmo[hud.activeWeapon];
+  const activeSpec = WEAPONS[hud.activeWeapon];
+  const isTouch = hud.controlMode === 'touch';
+
+  const lowHpAlpha = hud.hp <= 30 && hud.phase === 'playing' ? 0.35 : 0;
+  const vignetteAlpha = Math.max(lowHpAlpha, hud.damageFlash * 0.55);
+
+  // Multi-touch refs (zero React state churn at 60Hz)
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
+  const joyPointerIdRef = useRef<number | null>(null);
+  const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const openTouchRef = useRef<OpenTouchGestureState>(createOpenTouchGestureState());
+  const holdTimerRef = useRef<number | null>(null);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (hud.phase !== 'playing') {
+      clearHoldTimer();
+      openTouchRef.current = createOpenTouchGestureState();
+      joyPointerIdRef.current = null;
+    }
+    return () => clearHoldTimer();
+  }, [hud.phase]);
+
+  const trySetCapture = (el: HTMLElement, pointerId: number) => {
+    try {
+      el.setPointerCapture?.(pointerId);
+    } catch {
+      // Ignore synthetic or already-released pointerIds
+    }
+  };
+
+  const startJoystickAt = (clientX: number, clientY: number) => {
+    const base = joyBaseRef.current;
+    if (!base) return;
+    base.style.transform = 'translate3d(0px, 0px, 0)';
+    base.style.opacity = '0.9';
+    const rect = base.getBoundingClientRect();
+    const homeCx = rect.left + rect.width * 0.5;
+    const homeCy = rect.top + rect.height * 0.5;
+    const distFromHome = Math.hypot(clientX - homeCx, clientY - homeCy);
+
+    if (distFromHome <= rect.width * 0.6) {
+      joyOriginRef.current.x = homeCx;
+      joyOriginRef.current.y = homeCy;
+    } else {
+      const tx = Math.max(-10, Math.min(42, clientX - homeCx));
+      const ty = Math.max(-42, Math.min(10, clientY - homeCy));
+      base.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+      joyOriginRef.current.x = homeCx + tx;
+      joyOriginRef.current.y = homeCy + ty;
+    }
+    updateJoystickFromOrigin(clientX, clientY);
+  };
+
+  const updateJoystickFromOrigin = (clientX: number, clientY: number) => {
+    const base = joyBaseRef.current;
+    if (!base) return;
+    const res = computeVirtualJoystick(
+      clientX - joyOriginRef.current.x,
+      clientY - joyOriginRef.current.y,
+      CONFIG.JOYSTICK_MAX_RADIUS
+    );
+
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = `translate3d(${res.clampedX.toFixed(1)}px, ${res.clampedY.toFixed(1)}px, 0)`;
+      joyKnobRef.current.style.borderColor = res.sprint ? '#3ef0a0' : '#f4be42';
+    }
+    base.style.borderColor = res.sprint ? '#3ef0a0' : 'rgba(212, 164, 66, 0.5)';
+    onTouchMove(res.moveX, res.moveY, res.sprint);
+  };
+
+  const resetJoystick = () => {
+    joyPointerIdRef.current = null;
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+      joyKnobRef.current.style.borderColor = '#f4be42';
+    }
+    if (joyBaseRef.current) {
+      joyBaseRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+      joyBaseRef.current.style.opacity = '0.35';
+      joyBaseRef.current.style.borderColor = 'rgba(212, 164, 66, 0.45)';
+    }
+    onTouchMove(0, 0, false);
+  };
+
+  const showPortraitGuard = hud.isPortrait && (hud.isTouchDevice || isTouch);
+
+  return (
+    <div className="fixed inset-0 pointer-events-none select-none font-sans text-[#f4ead2] safe-area-hud">
+      {/* Damage / Low-HP peripheral vignette (zero backdrop-filter) */}
+      {vignetteAlpha > 0.01 && (
+        <div
+          className="fixed inset-0 pointer-events-none transition-opacity duration-75"
+          style={{
+            opacity: vignetteAlpha,
+            boxShadow: 'inset 0 0 110px 34px rgba(185, 28, 28, 0.85)',
+          }}
+        />
+      )}
+
+      {/* ================= PORTRAIT GUARD OVERLAY ================= */}
+      {showPortraitGuard && (
+        <div
+          data-testid="portrait-guard"
+          className="fixed inset-0 z-50 bg-[#060c14eb] flex flex-col items-center justify-center p-8 text-center pointer-events-auto"
+        >
+          <svg viewBox="0 0 64 64" className="w-16 h-16 mb-4 text-[#d4a442]" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <rect x="20" y="10" width="24" height="44" rx="4" />
+            <circle cx="32" cy="48" r="1.5" fill="currentColor" />
+            <path d="M10 28 C10 18, 16 12, 24 10" stroke="#3ef0a0" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M54 36 C54 46, 48 52, 40 54" stroke="#3ef0a0" strokeWidth="2.5" strokeLinecap="round" />
+          </svg>
+          <h2 className="text-2xl font-black tracking-wide text-[#f4ead2] mb-2 font-serif uppercase">
+            Rotate Phone to Landscape
+          </h2>
+          <p className="text-sm text-[#9fb1c4] max-w-xs">
+            Turn your device sideways for dual-thumb controls. Gameplay resumes automatically.
+          </p>
+        </div>
+      )}
+
+      {/* ================= TITLE SCREEN ================= */}
+      {hud.phase === 'title' && (
+        <div className="fixed inset-0 flex flex-col justify-between p-4 [@media(max-height:460px)]:py-2.5 [@media(max-height:460px)]:px-5 md:p-14 pointer-events-none">
+          <div className="fixed top-3 right-3 md:top-5 md:right-5 z-20 pointer-events-auto">
+            <button
+              type="button"
+              data-testid="fullscreen-btn"
+              aria-label={hud.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={hud.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              onClick={onToggleFullscreen}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#09121cd9] border border-[#d4a44266] hover:border-[#d4a442] text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] cursor-pointer shadow"
+            >
+              <FullscreenIcon active={hud.isFullscreen} />
+              <span className="hidden sm:inline">{hud.isFullscreen ? 'Exit' : 'Fullscreen'}</span>
+            </button>
+          </div>
+
+          <div className="max-w-xl mt-1 [@media(max-height:460px)]:mt-0 md:mt-10 pointer-events-auto">
+            <div className="mb-2.5 [@media(max-height:460px)]:mb-1.5 md:mb-6">
+              <svg
+                viewBox="0 0 460 170"
+                className="w-full max-w-[280px] [@media(max-height:460px)]:max-w-[215px] md:max-w-[460px] h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.85)]"
+                aria-label="Call of Booty: Rombies — Cursed Courtyard"
+              >
+                <g transform="translate(8, 12)">
+                  <circle cx="38" cy="38" r="34" fill="#131e2b" stroke="#d4a442" strokeWidth="3.5" />
+                  <circle cx="38" cy="38" r="27" fill="none" stroke="#3ef0a0" strokeWidth="1.2" strokeDasharray="4 3" />
+                  <path d="M21 53 L55 21 M55 53 L21 21" stroke="#c8d3de" strokeWidth="3.5" strokeLinecap="round" />
+                  <circle cx="38" cy="34" r="12" fill="#f4ead2" stroke="#0d1520" strokeWidth="2" />
+                  <rect x="32" y="42" width="12" height="7" rx="2" fill="#f4ead2" stroke="#0d1520" strokeWidth="1.8" />
+                  <circle cx="34" cy="34" r="2.6" fill="#3ef0a0" />
+                  <circle cx="42" cy="34" r="2.6" fill="#3ef0a0" />
+                </g>
+
+                <text
+                  x="96"
+                  y="44"
+                  fill="#d4a442"
+                  fontSize="20"
+                  fontWeight="800"
+                  letterSpacing="4"
+                  fontFamily="Georgia, serif"
+                  stroke="#070d14"
+                  strokeWidth="4"
+                  paintOrder="stroke fill"
+                >
+                  CALL OF BOOTY
+                </text>
+                <text
+                  x="94"
+                  y="98"
+                  fill="#f4ead2"
+                  fontSize="54"
+                  fontWeight="900"
+                  letterSpacing="2"
+                  fontFamily="Georgia, serif"
+                  stroke="#070d14"
+                  strokeWidth="7"
+                  paintOrder="stroke fill"
+                >
+                  ROMBIES
+                </text>
+                <line x1="96" y1="112" x2="430" y2="112" stroke="#d4a442" strokeWidth="2.5" />
+                <text
+                  x="96"
+                  y="138"
+                  fill="#3ef0a0"
+                  fontSize="18"
+                  fontWeight="700"
+                  letterSpacing="5"
+                  fontFamily="ui-monospace, monospace"
+                  stroke="#070d14"
+                  strokeWidth="3.5"
+                  paintOrder="stroke fill"
+                >
+                  CURSED COURTYARD
+                </text>
+              </svg>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 md:gap-4">
+              <button
+                type="button"
+                data-start="true"
+                onClick={onStart}
+                className="px-5 py-2.5 [@media(max-height:460px)]:py-2 md:px-7 md:py-3.5 bg-[#d4a442] hover:bg-[#e5b858] active:translate-y-0.5 text-[#09121c] font-black tracking-wider uppercase text-xs md:text-base rounded border-2 border-[#f7dc94] shadow-[0_6px_22px_rgba(0,0,0,0.75)] transition-colors cursor-pointer"
+              >
+                Enter Courtyard
+              </button>
+
+              {hud.bestWave > 1 && (
+                <div className="px-3 py-1.5 bg-[#0a131ec9] border border-[#d4a44266] rounded text-[11px] uppercase tracking-widest text-[#d4a442] tabular-nums">
+                  Best High Tide: Wave {hud.bestWave}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="text-[10px] md:text-sm tracking-wide text-[#c8d4e0] font-medium drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+            {isTouch
+              ? 'Left Stick Move (80%+ Sprint) · Tap Anywhere Shoot · Hold/Double-Tap Auto-Fire · Drag to Aim'
+              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · E Barricade · R Reload · F Buy · Esc Pause · P Perf · H Hitboxes'}
+          </div>
+        </div>
+      )}
+
+      {/* ================= PLAYING HUD ================= */}
+      {hud.phase === 'playing' && (
+        <>
+          {/* ---------- MULTI-TOUCH LANDSCAPE LAYER ---------- */}
+          {isTouch && (
+            <>
+              {/* Full-Screen Open Touch Zone: Tap Anywhere to Fire / Hold or Double-Tap to Auto-Fire / Drag to Aim */}
+              <div
+                data-testid="touch-look-zone"
+                className="fixed inset-0 z-0 pointer-events-auto"
+                onPointerDown={(e) => {
+                  const g = openTouchRef.current;
+                  if (g.pointerId !== null) return;
+                  clearHoldTimer();
+                  const { startHoldFire, scheduleHoldTimer } = handleOpenTouchDown(
+                    g,
+                    e.pointerId,
+                    e.clientX,
+                    e.clientY,
+                    performance.now()
+                  );
+                  trySetCapture(e.currentTarget, e.pointerId);
+                  if (startHoldFire) {
+                    onTouchFire(true);
+                  } else if (scheduleHoldTimer) {
+                    const pid = e.pointerId;
+                    holdTimerRef.current = window.setTimeout(() => {
+                      holdTimerRef.current = null;
+                      if (handleOpenTouchHoldTimer(openTouchRef.current, pid)) {
+                        onTouchFire(true);
+                      }
+                    }, TOUCH_GESTURE_HOLD_FIRE_MS);
+                  }
+                }}
+                onPointerMove={(e) => {
+                  const { lookDx, lookDy, cancelHoldTimer } = handleOpenTouchMove(
+                    openTouchRef.current,
+                    e.pointerId,
+                    e.clientX,
+                    e.clientY
+                  );
+                  if (cancelHoldTimer) {
+                    clearHoldTimer();
+                  }
+                  if (lookDx !== 0 || lookDy !== 0) {
+                    onTouchLook(lookDx, lookDy);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  if (openTouchRef.current.pointerId !== e.pointerId) return;
+                  clearHoldTimer();
+                  const { fireQuickTap, stopHoldFire } = handleOpenTouchUp(
+                    openTouchRef.current,
+                    e.pointerId,
+                    e.clientX,
+                    e.clientY,
+                    performance.now(),
+                    false
+                  );
+                  if (stopHoldFire) {
+                    onTouchFire(false);
+                  } else if (fireQuickTap) {
+                    onTouchTapFire();
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  if (openTouchRef.current.pointerId !== e.pointerId) return;
+                  clearHoldTimer();
+                  const { stopHoldFire } = handleOpenTouchUp(
+                    openTouchRef.current,
+                    e.pointerId,
+                    e.clientX,
+                    e.clientY,
+                    performance.now(),
+                    true
+                  );
+                  if (stopHoldFire) {
+                    onTouchFire(false);
+                  }
+                }}
+              />
+
+              {/* Bottom-Left: Compact 80px Virtual Joystick tucked into safe corner */}
+              <div
+                data-testid="touch-move-zone"
+                className="fixed bottom-0 left-0 w-[132px] h-[132px] z-10 pointer-events-auto"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (joyPointerIdRef.current !== null) return;
+                  joyPointerIdRef.current = e.pointerId;
+                  trySetCapture(e.currentTarget, e.pointerId);
+                  startJoystickAt(e.clientX, e.clientY);
+                }}
+                onPointerMove={(e) => {
+                  if (joyPointerIdRef.current !== e.pointerId) return;
+                  updateJoystickFromOrigin(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (joyPointerIdRef.current === e.pointerId) {
+                    resetJoystick();
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  if (joyPointerIdRef.current === e.pointerId) {
+                    resetJoystick();
+                  }
+                }}
+              >
+                <div
+                  ref={joyBaseRef}
+                  data-testid="touch-joystick"
+                  aria-label="Movement joystick"
+                  style={{ opacity: 0.35 }}
+                  className="fixed bottom-2.5 left-3 w-[80px] h-[80px] rounded-full bg-[#09121c66] border border-[#d4a44273] transition-opacity duration-150 flex items-center justify-center pointer-events-none"
+                >
+                  {/* 80% auto-sprint threshold guide */}
+                  <div className="w-[64px] h-[64px] rounded-full border border-dashed border-[#3ef0a044] pointer-events-none flex items-center justify-center">
+                    <div
+                      ref={joyKnobRef}
+                      className="w-[32px] h-[32px] rounded-full bg-[#d4a442a6] border border-[#f4be42] shadow-[0_2px_8px_rgba(0,0,0,0.55)] pointer-events-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom-Right: Compact Low-Opacity L-Shape Edge Cluster (No FIRE button) */}
+              <div className="fixed bottom-2.5 right-3 z-10 pointer-events-none flex flex-col items-end gap-1.5">
+                {/* Contextual INTERACT pill (only when in range) */}
+                {hud.interactPrompt && (
+                  <button
+                    type="button"
+                    data-testid="touch-interact"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onTriggerInteract();
+                    }}
+                    className={`pointer-events-auto mb-0.5 h-[32px] px-2.5 rounded-full border font-bold text-[10px] leading-none flex items-center gap-1.5 whitespace-nowrap shadow-[0_3px_10px_rgba(0,0,0,0.65)] ${
+                      hud.interactAffordable
+                        ? 'bg-[#0c1a28cc] border-[#f4be42] text-[#f4be42]'
+                        : 'bg-[#1a1216cc] border-[#e07a68] text-[#e07a68]'
+                    }`}
+                  >
+                    <span className="uppercase tracking-wider">{hud.interactItemName ?? 'Buy'}</span>
+                    {hud.interactCost !== null && (
+                      <span className="tabular-nums opacity-90">{hud.interactCost} D</span>
+                    )}
+                  </button>
+                )}
+
+                {/* ADS Toggle (top-right of L-shape) */}
+                <button
+                  type="button"
+                  data-testid="touch-ads"
+                  aria-label="Toggle aim down sights"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onToggleAds();
+                  }}
+                  className={`pointer-events-auto w-[40px] h-[40px] rounded-full border text-[10px] font-black uppercase tracking-wider flex items-center justify-center transition-opacity ${
+                    hud.isAds
+                      ? 'bg-[#3ef0a040] border-[#3ef0a0] text-[#3ef0a0] opacity-90'
+                      : 'bg-[#09121c6b] border-[#c8d4e066] text-[#f4ead2] opacity-40 active:opacity-95'
+                  }`}
+                >
+                  ADS
+                </button>
+
+                {/* Bottom row: RELOAD + JUMP (6px gap, 40px each) */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="touch-reload"
+                    aria-label="Reload weapon"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onTriggerReload();
+                    }}
+                    className="pointer-events-auto w-[40px] h-[40px] rounded-full bg-[#09121c6b] border border-[#c8d4e066] text-[#f4ead2] text-[10px] font-black uppercase tracking-wider flex items-center justify-center opacity-40 active:opacity-95 active:bg-[#3ef0a044] transition-opacity"
+                  >
+                    RLD
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="touch-jump"
+                    aria-label="Jump"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onTriggerJump();
+                    }}
+                    className="pointer-events-auto w-[40px] h-[40px] rounded-full bg-[#09121c6b] border border-[#c8d4e066] text-[#f4ead2] text-[10px] font-black uppercase tracking-wider flex items-center justify-center opacity-40 active:opacity-95 active:bg-[#d4a44255] transition-opacity"
+                  >
+                    JMP
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ---------- TOP-LEFT HUD ---------- */}
+          {isTouch ? (
+            <div
+              data-testid="top-left-pill"
+              className="fixed top-2 left-2.5 z-10 h-[28px] px-2.5 rounded-full bg-[#09121c80] border border-[#3ef0a055] flex items-center gap-2 text-[11px] font-extrabold tabular-nums shadow"
+            >
+              <span data-testid="wave-value" className="text-[#f4ead2] leading-none">
+                W{hud.wave} · {hud.rombiesRemaining}
+              </span>
+              <span className="text-[#3a4b5c] leading-none">|</span>
+              <span className="flex items-center gap-1 leading-none">
+                <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#f4be42]" />
+                <span data-testid="doubloons-value" className="text-[#f4be42]">
+                  {hud.doubloons}
+                </span>
+              </span>
+              <span className="text-[#3a4b5c] leading-none">|</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Toggle performance overlay (P)"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTogglePerf();
+                }}
+                className={`pointer-events-auto w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black cursor-pointer ${
+                  hud.perfVisible
+                    ? 'bg-[#3ef0a033] text-[#3ef0a0]'
+                    : 'text-[#c8d4e0] hover:text-[#f4ead2]'
+                }`}
+              >
+                P
+              </button>
+            </div>
+          ) : (
+            <div className="fixed top-5 left-5 bg-[#09121cd9] border-l-4 border-[#3ef0a0] px-4 py-2.5 rounded-r shadow-[0_4px_16px_rgba(0,0,0,0.65)]">
+              <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#3ef0a0]">
+                High Tide
+              </div>
+              <div className="flex items-baseline gap-3">
+                <span
+                  className="text-3xl font-black tabular-nums tracking-tight text-[#f4ead2]"
+                  data-testid="wave-value"
+                >
+                  WAVE {hud.wave}
+                </span>
+                <span className="text-xs font-semibold tabular-nums text-[#9fb1c4]">
+                  {hud.rombiesRemaining} LEFT
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* ---------- TOP-CENTER SLIM HEALTH BAR (MOBILE LANDSCAPE) ---------- */}
+          {isTouch && (
+            <div className="fixed top-2 left-1/2 -translate-x-1/2 z-10 w-32 sm:w-40 bg-[#09121c73] border border-[#d4a44233] px-2.5 py-1 rounded-full shadow">
+              <div className="flex justify-between text-[9px] font-bold uppercase tracking-wider leading-none mb-0.5">
+                <span className="text-[#c8d4e0]">HP</span>
+                <span data-testid="hp-value" className="tabular-nums text-[#f4ead2]">
+                  {hud.hp}
+                </span>
+              </div>
+              <div className="h-1 w-full bg-[#18222e] rounded-full overflow-hidden mb-0.5">
+                <div
+                  className="h-full transition-[width] duration-100"
+                  style={{
+                    width: `${hpPct}%`,
+                    backgroundColor: hpPct > 35 ? '#3ef0a0' : '#e05252',
+                  }}
+                />
+              </div>
+              <div className="h-[2px] w-full bg-[#18222e] rounded-full overflow-hidden">
+                <div className="h-full bg-[#d4a442]" style={{ width: `${stamPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          {/* ---------- TOP-RIGHT UTILITY + PERF ---------- */}
+          <div className={`fixed ${isTouch ? 'top-2 right-2.5' : 'top-5 right-5'} z-10 flex flex-col items-end gap-1`}>
+            <div
+              className={`flex items-center ${isTouch ? 'gap-1' : 'gap-2'} pointer-events-auto`}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="fullscreen-btn"
+                aria-label={hud.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                title={hud.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleFullscreen();
+                }}
+                className={`${
+                  isTouch
+                    ? 'w-[30px] h-[30px] rounded-full bg-[#09121c73] border-[#d4a44244] opacity-65 hover:opacity-100'
+                    : 'w-9 h-9 rounded bg-[#09121cd9] border-[#d4a44255] hover:border-[#d4a442]'
+                } flex items-center justify-center border text-[#f4ead2] cursor-pointer`}
+              >
+                <FullscreenIcon active={hud.isFullscreen} className={isTouch ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                title="Mute [M]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                className={`${
+                  isTouch
+                    ? 'w-[30px] h-[30px] rounded-full bg-[#09121c73] border-[#d4a44244] opacity-65 hover:opacity-100'
+                    : 'w-9 h-9 rounded bg-[#09121cd9] border-[#d4a44255] hover:border-[#d4a442]'
+                } flex items-center justify-center border text-[#f4ead2] cursor-pointer`}
+              >
+                <svg viewBox="0 0 24 24" className={`${isTouch ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-none stroke-current`} strokeWidth="2">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  {hud.muted ? (
+                    <path d="M22 9l-6 6M16 9l6 6" />
+                  ) : (
+                    <path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13" />
+                  )}
+                </svg>
+              </button>
+
+              {!isTouch && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Toggle performance overlay (P)"
+                  title="Perf [P]"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTogglePerf();
+                  }}
+                  className={`w-9 h-9 flex items-center justify-center rounded border text-xs font-bold cursor-pointer ${
+                    hud.perfVisible
+                      ? 'bg-[#3ef0a026] border-[#3ef0a0] text-[#3ef0a0]'
+                      : 'bg-[#09121cd9] border-[#d4a44255] hover:border-[#d4a442] text-[#f4ead2]'
+                  }`}
+                >
+                  P
+                </button>
+              )}
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Pause game (Esc)"
+                title="Pause [Esc]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onPause();
+                }}
+                className={`${
+                  isTouch
+                    ? 'w-[34px] h-[34px] rounded-full bg-[#09121c80] border-[#d4a44255] opacity-70 hover:opacity-100'
+                    : 'w-9 h-9 rounded bg-[#09121cd9] border-[#d4a44255] hover:border-[#d4a442]'
+                } flex items-center justify-center border text-[#f4ead2] cursor-pointer`}
+              >
+                <svg viewBox="0 0 24 24" className={`${isTouch ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current`}>
+                  <rect x="6" y="5" width="4" height="14" rx="1" />
+                  <rect x="14" y="5" width="4" height="14" rx="1" />
+                </svg>
+              </button>
+            </div>
+
+            {hud.perfVisible && (
+              <div
+                data-testid="perf-overlay"
+                className="px-2 py-0.5 rounded bg-[#09121ce0] border border-[#3ef0a055] text-[10px] font-mono tabular-nums text-[#3ef0a0] shadow"
+              >
+                FPS {hud.fps} · DRAWS {hud.drawCalls} · ROMBIES {hud.activeRombieCount}
+              </div>
+            )}
+          </div>
+
+          {/* Wave Transition Banner */}
+          {hud.waveBanner && (
+            <div
+              className={`fixed ${
+                isTouch ? 'top-12' : 'top-20'
+              } left-1/2 -translate-x-1/2 px-4 py-1 bg-[#09121cd0] border-y border-[#d4a442] text-center shadow-[0_6px_24px_rgba(0,0,0,0.8)]`}
+            >
+              <div className="text-xs [@media(min-height:440px)]:text-sm md:text-2xl font-black tracking-[0.22em] text-[#d4a442]">
+                {hud.waveBanner}
+              </div>
+            </div>
+          )}
+
+          {/* Dynamic crosshair & hitmarker are updated directly via #reticle-root at 60 FPS */}
+
+          {/* Barricade Placement Preview Prompt (visible only while placing) */}
+          {hud.isPlacingBarricade && (
+            <div
+              data-testid="barricade-placement-hint"
+              className={`fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded bg-[#09121ce8] border text-xs font-bold tracking-wide shadow-[0_6px_18px_rgba(0,0,0,0.75)] ${
+                hud.barricadePreviewValid
+                  ? 'border-[#22e577] text-[#3ef0a0]'
+                  : 'border-[#ff3b3b] text-[#ff7373]'
+              }`}
+            >
+              {hud.barricadePreviewValid
+                ? `[E] Place Sandbag Barricade (${hud.barricadeCount}/${hud.barricadeMax}) · [RMB / Esc] Cancel`
+                : 'Blocked — Aim at Open Ground · [RMB / Esc] Cancel'}
+            </div>
+          )}
+
+          {/* Desktop Contextual [F] Prompt */}
+          {!isTouch && hud.interactPrompt && (
+            <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded bg-[#09121ce8] border-2 border-[#d4a442] shadow-[0_6px_20px_rgba(0,0,0,0.8)]">
+              <span
+                className={`text-sm font-bold tracking-wide ${
+                  hud.interactAffordable ? 'text-[#f4be42]' : 'text-[#e07a68]'
+                }`}
+              >
+                {hud.interactPrompt}
+              </span>
+            </div>
+          )}
+
+          {/* ---------- BOTTOM HUD (TOUCH: SLIM PILL; DESKTOP: CORNERS) ---------- */}
+          {isTouch ? (
+            <div className="fixed bottom-2 left-1/2 -translate-x-1/2 z-10 bg-[#09121c73] border border-[#d4a44233] px-3 py-1 rounded-full shadow">
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-[#d4a442]">
+                  {hud.activeWeapon === 'smg' ? 'SMG' : 'FLINT'}
+                </span>
+                <div className="flex items-baseline gap-0.5 tabular-nums">
+                  <span
+                    data-testid="ammo-value"
+                    className={`text-sm font-black leading-none ${
+                      activeAmmo.mag === 0 ? 'text-[#e05252]' : 'text-[#f4ead2]'
+                    }`}
+                  >
+                    {activeAmmo.mag}
+                  </span>
+                  <span className="text-[10px] font-bold text-[#8fa2b5] leading-none">
+                    /{activeAmmo.reserve < 0 ? '∞' : activeAmmo.reserve}
+                  </span>
+                </div>
+
+                {hud.ownedWeapons.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="touch-swap"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const nextId: WeaponId = hud.activeWeapon === 'flintlock' ? 'smg' : 'flintlock';
+                      onSelectWeapon(nextId);
+                    }}
+                    className="pointer-events-auto px-1.5 py-0.5 text-[9px] font-black uppercase bg-[#162333cc] border border-[#d4a44266] rounded-full text-[#f4be42]"
+                  >
+                    SWAP
+                  </button>
+                )}
+              </div>
+
+              {hud.isReloading && (
+                <div className="mt-0.5 h-[2px] w-full bg-[#18222e] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#3ef0a0]"
+                    style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Desktop Bottom-Left: Health Bar, Stamina & Doubloons */}
+              <div className="fixed bottom-5 left-5 w-64 bg-[#09121cd9] border border-[#d4a44244] p-3.5 rounded shadow-[0_6px_20px_rgba(0,0,0,0.7)]">
+                <div className="flex items-center justify-between mb-2.5">
+                  <div className="flex items-center gap-2">
+                    <svg viewBox="0 0 24 24" className="w-5 h-5">
+                      <circle cx="12" cy="12" r="10" fill="#f4be42" stroke="#7c5414" strokeWidth="2" />
+                      <circle cx="12" cy="12" r="6" fill="none" stroke="#8a5e16" strokeWidth="1.4" />
+                      <text x="12" y="15.5" textAnchor="middle" fontSize="9" fontWeight="900" fill="#5e3d0a">
+                        D
+                      </text>
+                    </svg>
+                    <span
+                      data-testid="doubloons-value"
+                      className="text-2xl font-black tabular-nums text-[#f4be42]"
+                    >
+                      {hud.doubloons}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#9fb1c4]">
+                    DOUBLOONS
+                  </span>
+                </div>
+
+                <div className="mb-2">
+                  <div className="flex justify-between text-[11px] font-bold uppercase tracking-wider mb-1">
+                    <span className="text-[#c8d4e0]">Health</span>
+                    <span data-testid="hp-value" className="tabular-nums text-[#f4ead2]">
+                      {hud.hp} / {hud.maxHp}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full bg-[#18222e] rounded-sm overflow-hidden border border-[#2c3a4a]">
+                    <div
+                      className="h-full transition-[width] duration-100"
+                      style={{
+                        width: `${hpPct}%`,
+                        backgroundColor: hpPct > 35 ? '#3ef0a0' : '#e05252',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="h-1.5 w-full bg-[#18222e] rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-[#d4a442] transition-[width] duration-75"
+                      style={{ width: `${stamPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Desktop Bottom-Right: Weapon Name & Ammo / Reserve */}
+              <div className="fixed bottom-5 right-5 min-w-[230px] bg-[#09121cd9] border border-[#d4a44244] p-3.5 rounded text-right shadow-[0_6px_20px_rgba(0,0,0,0.7)]">
+                {hud.ownedWeapons.length > 1 && (
+                  <div className="flex justify-end gap-1.5 mb-2 pointer-events-auto">
+                    {hud.ownedWeapons.map((wId, idx) => (
+                      <button
+                        key={wId}
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onSelectWeapon(wId);
+                        }}
+                        className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded border cursor-pointer ${
+                          hud.activeWeapon === wId
+                            ? 'bg-[#d4a442] text-[#09121c] border-[#f7dc94]'
+                            : 'bg-[#131e2b] text-[#9fb1c4] border-[#2d3b4a]'
+                        }`}
+                      >
+                        [{idx + 1}] {WEAPONS[wId].name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="text-xs font-bold uppercase tracking-widest text-[#d4a442]">
+                  {activeSpec.name}
+                </div>
+                <div className="text-[10px] text-[#9fb1c4] mb-1">{activeSpec.role}</div>
+
+                <div className="flex items-baseline justify-end gap-1.5">
+                  <span
+                    data-testid="ammo-value"
+                    className={`text-3xl font-black tabular-nums ${
+                      activeAmmo.mag === 0 ? 'text-[#e05252]' : 'text-[#f4ead2]'
+                    }`}
+                  >
+                    {activeAmmo.mag}
+                  </span>
+                  <span className="text-sm font-bold tabular-nums text-[#8fa2b5]">
+                    / {activeAmmo.reserve < 0 ? '∞' : activeAmmo.reserve}
+                  </span>
+                </div>
+
+                {hud.isReloading && (
+                  <div className="mt-1.5 h-1.5 w-full bg-[#18222e] rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-[#3ef0a0]"
+                      style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {/* ================= PAUSE / SETTINGS MODAL ================= */}
+      {hud.phase === 'paused' && (
+        <div
+          data-testid="pause-modal"
+          className="fixed inset-0 z-40 bg-[#050a10b8] flex items-center justify-center p-2.5 sm:p-4 pointer-events-auto"
+        >
+          <div className="w-full max-w-xl max-h-[94dvh] overflow-y-auto touch-pan-y bg-[#0c1622] border-2 border-[#d4a442] rounded-md p-3.5 [@media(min-height:460px)]:p-5 md:p-7 text-center shadow-[0_14px_40px_rgba(0,0,0,0.85)]">
+            <div className="flex items-baseline justify-center gap-3 mb-2.5 [@media(min-height:460px)]:mb-4">
+              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#3ef0a0]">
+                High Tide Wave {hud.wave}
+              </span>
+              <span className="text-[#2a394a]">·</span>
+              <h2 className="text-lg [@media(min-height:460px)]:text-2xl md:text-3xl font-black tracking-wide text-[#f4ead2] font-serif">
+                PAUSED
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 [@media(min-width:500px)]:grid-cols-2 gap-2.5 md:gap-4 items-stretch">
+              <div className="bg-[#122030] border border-[#27384d] rounded p-2.5 [@media(min-height:460px)]:p-3 text-left flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                  <span>Input Mode</span>
+                  <div className="flex rounded overflow-hidden border border-[#d4a44266]">
+                    <button
+                      type="button"
+                      onClick={() => onSetControlMode('desktop')}
+                      className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                        hud.controlMode === 'desktop'
+                          ? 'bg-[#d4a442] text-[#09121c]'
+                          : 'bg-[#0c1622] text-[#9fb1c4]'
+                      }`}
+                    >
+                      Desktop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetControlMode('touch')}
+                      className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                        hud.controlMode === 'touch'
+                          ? 'bg-[#d4a442] text-[#09121c]'
+                          : 'bg-[#0c1622] text-[#9fb1c4]'
+                      }`}
+                    >
+                      Touch
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
+                    <label htmlFor="look-sens-slider">Aim Sensitivity</label>
+                    <span className="tabular-nums text-[#f4be42]">{hud.lookSensitivity.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    id="look-sens-slider"
+                    type="range"
+                    min={0.5}
+                    max={2.5}
+                    step={0.1}
+                    value={hud.lookSensitivity}
+                    onChange={(e) => onSetSensitivity(parseFloat(e.target.value))}
+                    className="w-full accent-[#d4a442] cursor-pointer"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="pause-fullscreen-btn"
+                  onClick={onToggleFullscreen}
+                  className="w-full py-1.5 px-2.5 bg-[#0c1622] hover:bg-[#162538] border border-[#d4a44266] rounded text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FullscreenIcon active={hud.isFullscreen} />
+                  <span>{hud.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onResume}
+                  className="w-full py-2 [@media(min-height:460px)]:py-2.5 bg-[#d4a442] hover:bg-[#e5b858] text-[#09121c] font-black text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer"
+                >
+                  Resume Fight
+                </button>
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="w-full py-1.5 [@media(min-height:460px)]:py-2 bg-[#162333] hover:bg-[#1f3146] text-[#f4ead2] font-bold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded border border-[#d4a44266] cursor-pointer"
+                >
+                  Restart Courtyard
+                </button>
+                <button
+                  type="button"
+                  onClick={onReturnTitle}
+                  className="w-full py-1.5 [@media(min-height:460px)]:py-2 bg-transparent hover:bg-[#162333] text-[#9fb1c4] font-semibold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer"
+                >
+                  Return to Title
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= GAME OVER MODAL ================= */}
+      {hud.phase === 'gameover' && (
+        <div
+          data-testid="gameover-modal"
+          className="fixed inset-0 z-40 bg-[#050a10cc] flex items-center justify-center p-2.5 sm:p-4 pointer-events-auto"
+        >
+          <div className="w-full max-w-lg max-h-[94dvh] overflow-y-auto touch-pan-y bg-[#0c1622] border-2 border-[#e05252] rounded-md p-3.5 [@media(min-height:460px)]:p-5 md:p-7 text-center shadow-[0_16px_48px_rgba(0,0,0,0.9)]">
+            <div className="text-[10px] [@media(min-height:460px)]:text-xs font-bold uppercase tracking-[0.22em] text-[#e05252] mb-0.5">
+              Claimed by the High Tide
+            </div>
+            <h2 className="text-xl [@media(min-height:460px)]:text-2xl md:text-3xl font-black tracking-wide text-[#f4ead2] mb-2.5 [@media(min-height:460px)]:mb-5 font-serif">
+              OVERBOARD
+            </h2>
+
+            <div className="grid grid-cols-2 [@media(min-width:480px)]:grid-cols-4 gap-2 mb-3 [@media(min-height:460px)]:mb-5 text-left">
+              <div className="bg-[#122030] border border-[#27384d] p-2 [@media(min-height:460px)]:p-2.5 rounded">
+                <div className="text-[9px] uppercase tracking-wider text-[#9fb1c4]">Wave</div>
+                <div className="text-lg [@media(min-height:460px)]:text-xl font-black tabular-nums text-[#3ef0a0]">{hud.wave}</div>
+              </div>
+              <div className="bg-[#122030] border border-[#27384d] p-2 [@media(min-height:460px)]:p-2.5 rounded">
+                <div className="text-[9px] uppercase tracking-wider text-[#9fb1c4]">Best</div>
+                <div className="text-lg [@media(min-height:460px)]:text-xl font-black tabular-nums text-[#d4a442]">{hud.bestWave}</div>
+              </div>
+              <div className="bg-[#122030] border border-[#27384d] p-2 [@media(min-height:460px)]:p-2.5 rounded">
+                <div className="text-[9px] uppercase tracking-wider text-[#9fb1c4]">Kills</div>
+                <div className="text-lg [@media(min-height:460px)]:text-xl font-black tabular-nums text-[#f4ead2]">{hud.kills}</div>
+              </div>
+              <div className="bg-[#122030] border border-[#27384d] p-2 [@media(min-height:460px)]:p-2.5 rounded">
+                <div className="text-[9px] uppercase tracking-wider text-[#9fb1c4]">Headshots</div>
+                <div className="text-lg [@media(min-height:460px)]:text-xl font-black tabular-nums text-[#f4be42]">{hud.headshots}</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-start="true"
+                onClick={onStart}
+                className="w-full py-2 [@media(min-height:460px)]:py-3 bg-[#d4a442] hover:bg-[#e5b858] text-[#09121c] font-black text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer"
+              >
+                Play Again
+              </button>
+              <button
+                type="button"
+                onClick={onReturnTitle}
+                className="w-full py-2 [@media(min-height:460px)]:py-3 bg-[#162333] hover:bg-[#1f3146] text-[#c8d4e0] font-semibold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer"
+              >
+                Return to Title
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dynamic Crosshair & Hitmarker HUD (always mounted for zero-churn 60 FPS transforms) */}
+      <div
+        id="reticle-root"
+        className="reticle-root"
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'flex' : 'none' }}
+      >
+        <div id="reticle-top" className="reticle-bar reticle-v" />
+        <div id="reticle-bottom" className="reticle-bar reticle-v" />
+        <div id="reticle-left" className="reticle-bar reticle-h" />
+        <div id="reticle-right" className="reticle-bar reticle-h" />
+        <div id="reticle-pip" className="reticle-pip" />
+        <div id="hitmarker" className="hitmarker">
+          <span className="hm-leg hm-tl" />
+          <span className="hm-leg hm-tr" />
+          <span className="hm-leg hm-bl" />
+          <span className="hm-leg hm-br" />
+        </div>
+      </div>
+    </div>
+  );
+};

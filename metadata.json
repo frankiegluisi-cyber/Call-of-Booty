@@ -1,0 +1,6 @@
+{
+  "name": "Call of Booty: Rombies — Cursed Courtyard",
+  "description": "A 60 FPS first-person pirate-zombie survival shooter set in a moonlit dockyard courtyard with wave scaling, headshots, wall-buy weapons, and an unlockable pier.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
