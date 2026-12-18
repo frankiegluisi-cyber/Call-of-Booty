@@ -23,6 +23,7 @@ import {
   buildHudSnapshot,
   calculateHitReward,
   calculateWaveConfig,
+  computeDesktopMouseAimDelta,
   computeShotPelletReward,
   computeTouchLookDelta,
   ControlMode,
@@ -32,8 +33,11 @@ import {
   hasAnyWeaponNeedingAmmo,
   HudSnapshot,
   hudSnapshotsEqual,
+  MouseAimDeltaResult,
+  MousePointerTrackState,
   pickRombieArchetype,
   resolveArenaMovement,
+  resolveInitialControlMode,
   startWeaponReload,
   stepMysteryBox,
   stepPlayerHealthRegen,
@@ -60,6 +64,7 @@ import {
   DEFAULT_WEAPON_ATTACH_POINTS,
   WeaponViewmodelRig,
 } from './assets';
+import { GlbAssetManager } from './glbAssets';
 import { BallisticHitCallbacks, ObjectPools } from './pools';
 import { RombieAI } from './ai';
 import { AudioEngine } from './audio';
@@ -185,6 +190,7 @@ const WEAPON_ADS_PROFILES: Record<WeaponId, AdsWeaponProfile> = {
 };
 
 const BEST_WAVE_STORAGE_KEY = 'cob_rombies_best_wave';
+const _mouseAimOut: MouseAimDeltaResult = { dx: 0, dy: 0, applied: false };
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -211,6 +217,7 @@ export class GameEngine {
   private camera: THREE.PerspectiveCamera;
 
   private assets: AssetFactory;
+  private glbAssets: GlbAssetManager | null = null;
   private arena: ArenaBuildResult;
   private pools: ObjectPools;
   private ai: RombieAI;
@@ -276,9 +283,12 @@ export class GameEngine {
   private adsHeld = false;
   private hadPointerLock = false;
   private skipNextMouseMove = false;
+  private mouseTrack: MousePointerTrackState = { lastClientX: null, lastClientY: null };
+  private lastTouchInputMs = -10000;
 
   // Touch & mobile state
   private isTouchDevice: boolean;
+  private forceTouchMode: boolean;
   private controlMode: ControlMode;
   private isPortrait: boolean;
   private isFullscreen = false;
@@ -327,6 +337,7 @@ export class GameEngine {
   private boundMouseMove: (e: MouseEvent) => void;
   private boundMouseDown: (e: MouseEvent) => void;
   private boundMouseUp: (e: MouseEvent) => void;
+  private boundMouseLeave: () => void;
   private boundWheel: (e: WheelEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundPointerLockChange: () => void;
@@ -339,11 +350,16 @@ export class GameEngine {
     this.isSoftwareGl = detectSoftwareWebGL();
 
     const params = new URLSearchParams(window.location.search);
-    const hasTouch =
-      'ontouchstart' in window || navigator.maxTouchPoints > 0 || params.get('touch') === '1';
+    const forceTouch = params.get('touch') === '1';
+    const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || forceTouch;
+    const hasCoarsePointer =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : hasTouch;
+    this.forceTouchMode = forceTouch;
     this.isTouchDevice = hasTouch;
-    this.controlMode = hasTouch ? 'touch' : 'desktop';
-    this.autoSteadyScope = hasTouch;
+    this.controlMode = resolveInitialControlMode(forceTouch, hasTouch, hasCoarsePointer);
+    this.autoSteadyScope = this.controlMode === 'touch';
     this.isPortrait = window.innerHeight > window.innerWidth;
 
     // 1. Renderer setup (antialias: false, DPR capped at 1.25 mobile / 1.5 desktop, NO shadow maps)
@@ -507,6 +523,10 @@ export class GameEngine {
     this.boundMouseMove = this.handleMouseMove.bind(this);
     this.boundMouseDown = this.handleMouseDown.bind(this);
     this.boundMouseUp = this.handleMouseUp.bind(this);
+    this.boundMouseLeave = () => {
+      this.mouseTrack.lastClientX = null;
+      this.mouseTrack.lastClientY = null;
+    };
     this.boundWheel = this.handleWheel.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
@@ -524,11 +544,26 @@ export class GameEngine {
     window.addEventListener('mousemove', this.boundMouseMove);
     this.renderer.domElement.addEventListener('mousedown', this.boundMouseDown);
     window.addEventListener('mouseup', this.boundMouseUp);
+    document.documentElement.addEventListener('mouseleave', this.boundMouseLeave);
     window.addEventListener('wheel', this.boundWheel, { passive: true });
     this.renderer.domElement.addEventListener('contextmenu', this.boundContextMenu);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     window.addEventListener('blur', this.boundBlur);
     document.addEventListener('visibilitychange', this.boundVisibilityChange);
+
+    // Load & integrate all downloaded .glb assets asynchronously (procedural fallback remains active immediately)
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      this.glbAssets = new GlbAssetManager();
+      void this.glbAssets.loadAndIntegrateAll({
+        assets: this.assets,
+        arena: this.arena,
+        pools: this.pools,
+        viewmodels: this.viewmodels,
+        weaponPivot: this.weaponPivot,
+        getActiveWeapon: () => this.state.activeWeapon,
+        isDisposed: () => this.disposed,
+      });
+    }
 
     this.pushHudSnapshot();
     this.lastTimeMs = performance.now();
@@ -555,6 +590,8 @@ export class GameEngine {
 
   private syncBodyState(): void {
     document.body.dataset.state = this.state.phase;
+    this.renderer.domElement.style.cursor =
+      this.state.phase === 'playing' && this.controlMode === 'desktop' ? 'crosshair' : 'default';
   }
 
   private seedTitleShowcaseRombies(): void {
@@ -676,6 +713,7 @@ export class GameEngine {
       this.exitPointerLockSafe();
     }
     this.clearInputs();
+    this.syncBodyState();
     this.pushHudSnapshot();
   }
 
@@ -721,6 +759,7 @@ export class GameEngine {
   }
 
   public setTouchMove(moveX: number, moveY: number, sprint: boolean): void {
+    this.lastTouchInputMs = performance.now();
     this.touchMoveX = moveX;
     this.touchMoveY = moveY;
     this.touchSprint = sprint;
@@ -729,6 +768,7 @@ export class GameEngine {
   public applyTouchLook(deltaX: number, deltaY: number): void {
     if (this.state.phase !== 'playing') return;
     if (this.isPortrait && (this.isTouchDevice || this.controlMode === 'touch')) return;
+    this.lastTouchInputMs = performance.now();
     const { dYaw, dPitch } = computeTouchLookDelta(
       deltaX,
       deltaY,
@@ -746,6 +786,7 @@ export class GameEngine {
 
   public setTouchFire(held: boolean): void {
     if (this.state.phase !== 'playing') return;
+    this.lastTouchInputMs = performance.now();
     this.audio.unlock();
     if (held && !this.touchFireHeld) {
       this.touchFireJustPressed = true;
@@ -755,6 +796,7 @@ export class GameEngine {
 
   public triggerTouchTapFire(): void {
     if (this.state.phase !== 'playing') return;
+    this.lastTouchInputMs = performance.now();
     this.audio.unlock();
     this.touchFireJustPressed = true;
   }
@@ -1049,6 +1091,8 @@ export class GameEngine {
     this.touchInteractHeld = false;
     this.playerWindowRepair.repairTimer = 0;
     this.playerWindowRepair.repairWindowIndex = -1;
+    this.mouseTrack.lastClientX = null;
+    this.mouseTrack.lastClientY = null;
     this.state.isAds = false;
   }
 
@@ -1078,6 +1122,8 @@ export class GameEngine {
 
   private handlePointerLockChange(): void {
     const isLocked = document.pointerLockElement === this.renderer.domElement;
+    this.mouseTrack.lastClientX = null;
+    this.mouseTrack.lastClientY = null;
     if (isLocked) {
       this.hadPointerLock = true;
       this.skipNextMouseMove = true;
@@ -1221,30 +1267,71 @@ export class GameEngine {
   }
 
   private handleMouseMove(e: MouseEvent): void {
-    if (this.state.phase !== 'playing' || this.controlMode === 'touch') return;
+    if (this.state.phase !== 'playing') return;
+    const cap = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+      .sourceCapabilities;
+    if (cap?.firesTouchEvents) return;
+    if (performance.now() - this.lastTouchInputMs < 800) return;
+
+    if (this.controlMode === 'touch') {
+      if (!this.forceTouchMode && (Math.abs(e.movementX) > 0 || Math.abs(e.movementY) > 0)) {
+        this.controlMode = 'desktop';
+        this.mouseTrack.lastClientX = null;
+        this.mouseTrack.lastClientY = null;
+        this.syncBodyState();
+        this.pushHudSnapshot();
+      } else {
+        return;
+      }
+    }
+
     if (this.skipNextMouseMove) {
       this.skipNextMouseMove = false;
+      this.mouseTrack.lastClientX = e.clientX;
+      this.mouseTrack.lastClientY = e.clientY;
       return;
     }
-    if (document.pointerLockElement === this.renderer.domElement || (e.buttons & 1) !== 0) {
-      if (Math.abs(e.movementX) > 150 || Math.abs(e.movementY) > 150) return;
-      const dx = THREE.MathUtils.clamp(e.movementX, -80, 80);
-      const dy = THREE.MathUtils.clamp(e.movementY, -80, 80);
-      const sens = this.crosshairAds.getMouseSensitivity(0.0022 * this.lookSensitivity);
-      const dYaw = -dx * sens;
-      const dPitch = -dy * sens;
-      this.yaw += dYaw;
-      this.pitch = THREE.MathUtils.clamp(
-        this.pitch + dPitch,
-        -Math.PI * 0.45,
-        Math.PI * 0.45
-      );
-      this.crosshairAds.addLookInertia(dYaw, dPitch);
-    }
+
+    const isLocked = document.pointerLockElement === this.renderer.domElement;
+    computeDesktopMouseAimDelta(
+      this.mouseTrack,
+      isLocked,
+      e.movementX,
+      e.movementY,
+      e.clientX,
+      e.clientY,
+      80,
+      220,
+      _mouseAimOut
+    );
+    if (!_mouseAimOut.applied) return;
+
+    const sens = this.crosshairAds.getMouseSensitivity(0.0022 * this.lookSensitivity);
+    const dYaw = -_mouseAimOut.dx * sens;
+    const dPitch = -_mouseAimOut.dy * sens;
+    this.yaw += dYaw;
+    this.pitch = THREE.MathUtils.clamp(
+      this.pitch + dPitch,
+      -Math.PI * 0.45,
+      Math.PI * 0.45
+    );
+    this.crosshairAds.addLookInertia(dYaw, dPitch);
   }
 
   private handleMouseDown(e: MouseEvent): void {
-    if (this.state.phase !== 'playing' || this.controlMode === 'touch') return;
+    if (this.state.phase !== 'playing') return;
+    const cap = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+      .sourceCapabilities;
+    if (cap?.firesTouchEvents) return;
+    if (this.controlMode === 'touch') {
+      if (!this.forceTouchMode && performance.now() - this.lastTouchInputMs >= 800) {
+        this.controlMode = 'desktop';
+        this.syncBodyState();
+        this.pushHudSnapshot();
+      } else {
+        return;
+      }
+    }
     this.audio.unlock();
     if (document.pointerLockElement !== this.renderer.domElement) {
       this.requestPointerLockSafe();
@@ -2659,6 +2746,8 @@ export class GameEngine {
       this.arena.lanternFlames[i].scale.setScalar(s);
     }
 
+    this.pools.updateRombieGlbAnimations(dt);
+
     if (this.state.phase === 'title') {
       this.updateTitleCameraTour(dt);
     } else if (this.state.phase === 'playing') {
@@ -3527,6 +3616,7 @@ export class GameEngine {
     window.removeEventListener('mousemove', this.boundMouseMove);
     this.renderer.domElement.removeEventListener('mousedown', this.boundMouseDown);
     window.removeEventListener('mouseup', this.boundMouseUp);
+    document.documentElement.removeEventListener('mouseleave', this.boundMouseLeave);
     window.removeEventListener('wheel', this.boundWheel);
     this.renderer.domElement.removeEventListener('contextmenu', this.boundContextMenu);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
@@ -3534,6 +3624,8 @@ export class GameEngine {
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
 
     this.exitPointerLockSafe();
+    this.glbAssets?.dispose();
+    this.glbAssets = null;
     this.armory.dispose();
     this.mercenary.dispose();
     this.riotDuo.dispose();
