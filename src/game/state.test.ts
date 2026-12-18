@@ -7,6 +7,7 @@ import {
   calculateHitReward,
   calculateShotDamage,
   calculateWaveConfig,
+  computeDesktopMouseAimDelta,
   computeShotPelletReward,
   computeTouchLookDelta,
   computeVirtualJoystick,
@@ -20,7 +21,10 @@ import {
   handleOpenTouchUp,
   hudSnapshotsEqual,
   MeleeTargetCandidate,
+  MouseAimDeltaResult,
+  MousePointerTrackState,
   resolveArenaMovement,
+  resolveInitialControlMode,
   startWeaponReload,
   stepMysteryBox,
   stepPlayerHealthRegen,
@@ -458,6 +462,46 @@ test('Grenade and Claymore Station enforces caps, costs, and gameplay consumptio
   assert.equal(state.claymores, 1);
   assert.equal(tryConsumeClaymore(state), true);
   assert.equal(tryConsumeClaymore(state), false);
+});
+
+test('resolveInitialControlMode defaults touchscreen laptops with fine pointer to desktop', () => {
+  assert.equal(resolveInitialControlMode(false, false, false), 'desktop');
+  assert.equal(resolveInitialControlMode(false, true, false), 'desktop');
+  assert.equal(resolveInitialControlMode(false, true, true), 'touch');
+  assert.equal(resolveInitialControlMode(true, false, false), 'touch');
+});
+
+test('computeDesktopMouseAimDelta tracks unlocked pointer moves without click-hold and handles pointer lock', () => {
+  const tracker: MousePointerTrackState = { lastClientX: null, lastClientY: null };
+  const out: MouseAimDeltaResult = { dx: 0, dy: 0, applied: false };
+
+  // Unlocked first move anchors cleanly without snap jump when movementX/Y is zero
+  computeDesktopMouseAimDelta(tracker, false, 0, 0, 400, 360, 80, 220, out);
+  assert.equal(out.applied, false);
+  assert.equal(tracker.lastClientX, 400);
+  assert.equal(tracker.lastClientY, 360);
+
+  // Subsequent free pointer moves produce smooth deltas without holding mouse buttons
+  computeDesktopMouseAimDelta(tracker, false, 0, 0, 435, 348, 80, 220, out);
+  assert.equal(out.applied, true);
+  assert.equal(out.dx, 35);
+  assert.equal(out.dy, -12);
+
+  // Clamps large fast flicks and ignores extreme teleport jumps
+  computeDesktopMouseAimDelta(tracker, false, 0, 0, 560, 348, 80, 220, out);
+  assert.equal(out.applied, true);
+  assert.equal(out.dx, 80);
+
+  computeDesktopMouseAimDelta(tracker, false, 0, 0, 960, 348, 80, 220, out);
+  assert.equal(out.applied, false);
+
+  // Pointer lock uses movementX/Y directly and clears unlocked anchor
+  computeDesktopMouseAimDelta(tracker, true, -24, 15, 0, 0, 80, 220, out);
+  assert.equal(out.applied, true);
+  assert.equal(out.dx, -24);
+  assert.equal(out.dy, 15);
+  assert.equal(tracker.lastClientX, null);
+  assert.equal(tracker.lastClientY, null);
 });
 
 

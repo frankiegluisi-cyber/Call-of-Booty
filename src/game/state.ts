@@ -1105,3 +1105,97 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.autoSteadyScope === b.autoSteadyScope
   );
 }
+
+export interface MousePointerTrackState {
+  lastClientX: number | null;
+  lastClientY: number | null;
+}
+
+export interface MouseAimDeltaResult {
+  dx: number;
+  dy: number;
+  applied: boolean;
+}
+
+/**
+ * Picks the initial control mode cleanly so touchscreen laptops with a fine mouse
+ * pointer default to desktop mouse aiming, while phones/tablets and ?touch=1 use touch.
+ */
+export function resolveInitialControlMode(
+  forceTouchParam: boolean,
+  hasTouchCapability: boolean,
+  hasCoarsePointer: boolean
+): ControlMode {
+  if (forceTouchParam) return 'touch';
+  if (hasTouchCapability && hasCoarsePointer) return 'touch';
+  return 'desktop';
+}
+
+/**
+ * Computes clamped camera-look deltas for both Pointer Lock and unlocked free mouse-pointer
+ * tracking (no left-click hold required), writing into an optional reusable output object
+ * so mousemove stays zero-allocation in gameplay.
+ */
+export function computeDesktopMouseAimDelta(
+  tracker: MousePointerTrackState,
+  isPointerLocked: boolean,
+  movementX: number,
+  movementY: number,
+  clientX: number,
+  clientY: number,
+  maxStep = 80,
+  maxJump = 220,
+  out: MouseAimDeltaResult = { dx: 0, dy: 0, applied: false }
+): MouseAimDeltaResult {
+  if (isPointerLocked) {
+    tracker.lastClientX = null;
+    tracker.lastClientY = null;
+    if (Math.abs(movementX) > maxJump || Math.abs(movementY) > maxJump) {
+      out.dx = 0;
+      out.dy = 0;
+      out.applied = false;
+      return out;
+    }
+    out.dx = Math.max(-maxStep, Math.min(maxStep, movementX));
+    out.dy = Math.max(-maxStep, Math.min(maxStep, movementY));
+    out.applied = out.dx !== 0 || out.dy !== 0;
+    return out;
+  }
+
+  const prevX = tracker.lastClientX;
+  const prevY = tracker.lastClientY;
+  tracker.lastClientX = clientX;
+  tracker.lastClientY = clientY;
+
+  if (prevX === null || prevY === null) {
+    if (
+      (movementX !== 0 || movementY !== 0) &&
+      Math.abs(movementX) <= maxStep &&
+      Math.abs(movementY) <= maxStep
+    ) {
+      out.dx = movementX;
+      out.dy = movementY;
+      out.applied = true;
+      return out;
+    }
+    out.dx = 0;
+    out.dy = 0;
+    out.applied = false;
+    return out;
+  }
+
+  const rawDx = clientX - prevX;
+  const rawDy = clientY - prevY;
+  if (Math.abs(rawDx) > maxJump || Math.abs(rawDy) > maxJump) {
+    out.dx = 0;
+    out.dy = 0;
+    out.applied = false;
+    return out;
+  }
+
+  out.dx = Math.max(-maxStep, Math.min(maxStep, rawDx));
+  out.dy = Math.max(-maxStep, Math.min(maxStep, rawDy));
+  out.applied = out.dx !== 0 || out.dy !== 0;
+  return out;
+}
+

@@ -713,6 +713,7 @@ export class ObjectPools {
     chosen.rig.root.position.set(x, 0, z);
     chosen.rig.bodyPivot.rotation.set(0, 0, 0);
     chosen.rig.headGroup.visible = true;
+    if (chosen.rig.glbHeadBone) chosen.rig.glbHeadBone.scale.set(1, 1, 1);
     chosen.rig.root.visible = true;
 
     const hb = this.hitboxTargets[chosen.index];
@@ -741,6 +742,7 @@ export class ObjectPools {
     if (popHead) {
       entity.headPopped = true;
       entity.rig.headGroup.visible = false;
+      if (entity.rig.glbHeadBone) entity.rig.glbHeadBone.scale.setScalar(0.001);
     }
     this.hitboxTargets[entity.index].active = false;
   }
@@ -1448,6 +1450,15 @@ export class ObjectPools {
       this.ballisticInstanced.setMatrixAt(i, _mat4);
     }
     this.ballisticInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  public updateRombieGlbAnimations(dt: number): void {
+    if (dt <= 0) return;
+    for (let i = 0; i < this.rombies.length; i++) {
+      const r = this.rombies[i];
+      if (!r.active || r.isDying || !r.rig.glbMixer) continue;
+      r.rig.glbMixer.update(dt * Math.max(0.65, r.speed / 2.8));
+    }
   }
 
   public dispose(): void {

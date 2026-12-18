@@ -14,6 +14,10 @@ export interface RombieRig {
   flashMaterial: THREE.MeshLambertMaterial;
   baseSkinColor: number;
   baseCoatColor: number;
+  glbRoot?: THREE.Group;
+  glbHeadBone?: THREE.Object3D | null;
+  glbMixer?: THREE.AnimationMixer | null;
+  proceduralMeshes?: THREE.Object3D[];
 }
 
 export interface WeaponAttachPoints {
@@ -182,6 +186,14 @@ export interface MysteryBoxVisual {
   previewAnchor: THREE.Group;
   previewMeshes: Record<WeaponId, THREE.Group>;
   trimMat: THREE.MeshBasicMaterial;
+  proceduralBodyMeshes?: THREE.Object3D[];
+}
+
+export interface ArenaGlbSlots {
+  containerMeshes: Record<string, THREE.Mesh>;
+  staticCrateMesh: THREE.Mesh | null;
+  pierCrateMeshes: THREE.Object3D[];
+  debrisBarrelMeshes: THREE.Object3D[];
 }
 
 export interface ArenaBuildResult {
@@ -195,6 +207,7 @@ export interface ArenaBuildResult {
   waterMesh: THREE.Mesh;
   lanternFlames: THREE.Mesh[];
   galleonGroup: THREE.Group;
+  glbSlots?: ArenaGlbSlots;
 }
 
 const ARCHETYPE_COLORS: Record<RombieArchetype, { coat: number; skin: number }> = {
@@ -562,6 +575,22 @@ export class AssetFactory {
     this.externalFactory = factoryOrWeaponId;
   }
 
+  /**
+   * Alias matching project rules (`AGENTS.md`); delegates directly to `registerModelFactory`.
+   */
+  public setExternalModelFactory(factory: ExternalModelFactory | null): void;
+  public setExternalModelFactory(weaponId: WeaponId, factory: WeaponModelFactoryFn | null): void;
+  public setExternalModelFactory(
+    factoryOrWeaponId: ExternalModelFactory | WeaponId | null,
+    weaponFactory?: WeaponModelFactoryFn | null
+  ): void {
+    if (typeof factoryOrWeaponId === 'string') {
+      this.registerModelFactory(factoryOrWeaponId, weaponFactory ?? null);
+      return;
+    }
+    this.registerModelFactory(factoryOrWeaponId);
+  }
+
   public getWeaponAttachPoints(weaponId: WeaponId): WeaponAttachPoints {
     return DEFAULT_WEAPON_ATTACH_POINTS[weaponId];
   }
@@ -660,6 +689,7 @@ export class AssetFactory {
       flashMaterial,
       baseSkinColor,
       baseCoatColor,
+      proceduralMeshes: [torsoHitbox, headHitbox, eyesMesh, armL, armR],
     };
   }
 
@@ -1488,6 +1518,12 @@ export class AssetFactory {
     const armoryWindowBarParts: THREE.BufferGeometry[] = [];
     const debrisGateGroup = new THREE.Group();
     const pierCoverGroup = new THREE.Group();
+    const glbSlots: ArenaGlbSlots = {
+      containerMeshes: {},
+      staticCrateMesh: null,
+      pierCrateMeshes: [],
+      debrisBarrelMeshes: [],
+    };
     group.add(debrisGateGroup);
     group.add(pierCoverGroup);
 
@@ -1525,6 +1561,7 @@ export class AssetFactory {
         body.position.set(cx, obs.height * 0.5, cz);
         group.add(body);
         collidableMeshes.push(body);
+        glbSlots.containerMeshes[obs.id] = body;
 
         // Batch top steel trim beam into merged stone/steel geometry
         const trimGeo = new THREE.BoxGeometry(w + 0.08, 0.18, d + 0.08);
@@ -1667,6 +1704,7 @@ export class AssetFactory {
           topCrate.position.set(cx + w * 0.15, obs.height + 0.375, cz - d * 0.12);
           topCrate.rotation.y = 0.22;
           pierCoverGroup.add(topCrate);
+          glbSlots.pierCrateMeshes.push(crate, topCrate);
         } else {
           const baseGeo = new THREE.BoxGeometry(w, obs.height, d);
           baseGeo.translate(cx, obs.height * 0.5, cz);
@@ -1704,6 +1742,7 @@ export class AssetFactory {
         const barrel2 = new THREE.Mesh(barrelGeo, crateMat);
         barrel2.position.set(cx + 0.25, 0.55, cz + 1.5);
         debrisGateGroup.add(barrel2);
+        glbSlots.debrisBarrelMeshes.push(barrel1, barrel2);
         collidableMeshes.push(cross1);
       } else if (obs.kind === 'perk') {
         // Low-poly crimson & brass Iron Kraken Rum Perk Machine facing west toward courtyard center
@@ -2077,6 +2116,7 @@ export class AssetFactory {
       const mergedCrateMesh = new THREE.Mesh(this.mergeAndTrack(staticCrateParts), crateMat);
       group.add(mergedCrateMesh);
       collidableMeshes.push(mergedCrateMesh);
+      glbSlots.staticCrateMesh = mergedCrateMesh;
     }
 
     // 6. Wall-Buy Station Plaque on crates_wallbuy
@@ -2200,6 +2240,7 @@ export class AssetFactory {
       waterMesh,
       lanternFlames,
       galleonGroup,
+      glbSlots,
     };
   }
 
@@ -2309,7 +2350,14 @@ export class AssetFactory {
       previewMeshes[wid] = g;
     }
 
-    return { root, lidPivot, previewAnchor, previewMeshes, trimMat };
+    return {
+      root,
+      lidPivot,
+      previewAnchor,
+      previewMeshes,
+      trimMat,
+      proceduralBodyMeshes: [baseMesh, strapMesh, lidMesh, lidGlow],
+    };
   }
 
   public dispose(): void {
