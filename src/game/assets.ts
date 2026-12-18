@@ -19,15 +19,35 @@ export interface RombieRig {
 export interface WeaponAttachPoints {
   rootScale: number;
   muzzlePoint: THREE.Vector3;
+  muzzle: THREE.Vector3;
+  ejectPort: THREE.Vector3;
+  opticMount: THREE.Vector3;
+  foregrip: THREE.Vector3;
+  leftHandIK: THREE.Vector3;
+  rightHandIK: THREE.Vector3;
   hipPos: readonly [number, number, number];
   adsPos: readonly [number, number, number];
+}
+
+export interface WeaponAnchorNodes {
+  muzzle: THREE.Object3D;
+  ejectPort: THREE.Object3D;
+  opticMount: THREE.Object3D;
+  foregrip: THREE.Object3D;
+  leftHandIK: THREE.Object3D;
+  rightHandIK: THREE.Object3D;
 }
 
 export interface WeaponViewmodelRig {
   root: THREE.Group;
   muzzleFlash: THREE.Mesh;
   attachPoints: WeaponAttachPoints;
+  anchors?: WeaponAnchorNodes;
 }
+
+export type WeaponModelFactoryFn = (
+  attachPoints: WeaponAttachPoints
+) => WeaponViewmodelRig | null;
 
 export interface ExternalModelFactory {
   createRombieMesh?: (variant: RombieArchetype) => RombieRig | null;
@@ -37,55 +57,123 @@ export interface ExternalModelFactory {
   ) => WeaponViewmodelRig | null;
 }
 
+function makeAttachPoints(
+  muzzle: readonly [number, number, number],
+  ejectPort: readonly [number, number, number],
+  opticMount: readonly [number, number, number],
+  foregrip: readonly [number, number, number],
+  leftHandIK: readonly [number, number, number],
+  rightHandIK: readonly [number, number, number],
+  hipPos: readonly [number, number, number],
+  adsPos: readonly [number, number, number],
+  rootScale = 1.0
+): WeaponAttachPoints {
+  const muzzleVec = new THREE.Vector3(muzzle[0], muzzle[1], muzzle[2]);
+  return {
+    rootScale,
+    muzzlePoint: muzzleVec,
+    muzzle: muzzleVec.clone(),
+    ejectPort: new THREE.Vector3(ejectPort[0], ejectPort[1], ejectPort[2]),
+    opticMount: new THREE.Vector3(opticMount[0], opticMount[1], opticMount[2]),
+    foregrip: new THREE.Vector3(foregrip[0], foregrip[1], foregrip[2]),
+    leftHandIK: new THREE.Vector3(leftHandIK[0], leftHandIK[1], leftHandIK[2]),
+    rightHandIK: new THREE.Vector3(rightHandIK[0], rightHandIK[1], rightHandIK[2]),
+    hipPos,
+    adsPos,
+  };
+}
+
 export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> = {
-  flintlock: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.045, -0.27),
-    hipPos: [0.22, -0.22, -0.38],
-    adsPos: [0.0, -0.138, -0.27],
-  },
-  smg: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.03, -0.44),
-    hipPos: [0.22, -0.22, -0.38],
-    adsPos: [0.0, -0.138, -0.27],
-  },
-  rifle: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.032, -0.61),
-    hipPos: [0.22, -0.22, -0.38],
-    adsPos: [0.0, -0.138, -0.27],
-  },
-  shotgun: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.044, -0.64),
-    hipPos: [0.23, -0.23, -0.37],
-    adsPos: [0.0, -0.136, -0.26],
-  },
-  sniper: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.04, -0.84),
-    hipPos: [0.22, -0.22, -0.38],
-    adsPos: [0.0, -0.138, -0.25],
-  },
-  raygun: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.042, -0.36),
-    hipPos: [0.22, -0.22, -0.38],
-    adsPos: [0.0, -0.138, -0.26],
-  },
-  lavalauncher: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.045, -0.58),
-    hipPos: [0.23, -0.23, -0.37],
-    adsPos: [0.0, -0.142, -0.26],
-  },
-  chaingun: {
-    rootScale: 1.0,
-    muzzlePoint: new THREE.Vector3(0, 0.015, -0.68),
-    hipPos: [0.24, -0.25, -0.4],
-    adsPos: [0.06, -0.175, -0.31],
-  },
+  flintlock: makeAttachPoints(
+    [0, 0.046, -0.26],
+    [0.028, 0.056, -0.02],
+    [0, 0.088, -0.04],
+    [0, -0.02, -0.08],
+    [-0.02, -0.055, 0.04],
+    [0.015, -0.06, 0.055],
+    [0.21, -0.21, -0.37],
+    [0.0, -0.088, -0.35]
+  ),
+  smg: makeAttachPoints(
+    [0, 0.032, -0.49],
+    [0.038, 0.042, -0.03],
+    [0, 0.094, -0.05],
+    [0, -0.045, -0.21],
+    [-0.022, -0.05, -0.21],
+    [0.015, -0.065, 0.065],
+    [0.21, -0.21, -0.37],
+    [0.0, -0.094, -0.25]
+  ),
+  rifle: makeAttachPoints(
+    [0, 0.034, -0.62],
+    [0.036, 0.045, -0.02],
+    [0, 0.104, -0.04],
+    [0, -0.045, -0.25],
+    [-0.022, -0.05, -0.25],
+    [0.015, -0.065, 0.065],
+    [0.22, -0.22, -0.38],
+    [0.0, -0.104, -0.26]
+  ),
+  shotgun: makeAttachPoints(
+    [0, 0.044, -0.63],
+    [0.038, 0.042, -0.02],
+    [0, 0.086, -0.06],
+    [0, -0.012, -0.28],
+    [-0.025, -0.02, -0.28],
+    [0.015, -0.055, 0.08],
+    [0.22, -0.22, -0.37],
+    [0.0, -0.086, -0.27]
+  ),
+  lmg: makeAttachPoints(
+    [0, 0.038, -0.7],
+    [0.045, 0.048, -0.02],
+    [0, 0.112, -0.05],
+    [0, -0.05, -0.27],
+    [-0.028, -0.055, -0.27],
+    [0.016, -0.07, 0.075],
+    [0.24, -0.24, -0.38],
+    [0.0, -0.112, -0.25]
+  ),
+  sniper: makeAttachPoints(
+    [0, 0.04, -0.83],
+    [0.036, 0.046, -0.04],
+    [0, 0.102, -0.08],
+    [0, -0.018, -0.3],
+    [-0.025, -0.02, -0.3],
+    [0.016, -0.055, 0.085],
+    [0.22, -0.22, -0.38],
+    [0.0, -0.102, -0.22]
+  ),
+  raygun: makeAttachPoints(
+    [0, 0.042, -0.36],
+    [0.03, 0.05, -0.04],
+    [0, 0.086, -0.12],
+    [0, -0.01, -0.12],
+    [-0.02, -0.055, 0.04],
+    [0.015, -0.06, 0.06],
+    [0.21, -0.21, -0.37],
+    [0.0, -0.086, -0.26]
+  ),
+  lavalauncher: makeAttachPoints(
+    [0, 0.045, -0.57],
+    [0.05, 0.05, -0.06],
+    [0, 0.112, -0.4],
+    [0, -0.02, -0.24],
+    [-0.03, -0.03, -0.24],
+    [0.016, -0.055, 0.08],
+    [0.23, -0.23, -0.37],
+    [0.0, -0.112, -0.27]
+  ),
+  chaingun: makeAttachPoints(
+    [0, 0.015, -0.68],
+    [0.065, 0.01, -0.08],
+    [0, 0.125, -0.06],
+    [0, 0.125, -0.06],
+    [-0.03, 0.115, -0.06],
+    [0.02, -0.03, 0.1],
+    [0.24, -0.25, -0.4],
+    [0.06, -0.145, -0.32]
+  ),
 };
 
 export interface MysteryBoxVisual {
@@ -120,6 +208,7 @@ export class AssetFactory {
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
   private externalFactory: ExternalModelFactory | null = null;
+  private weaponModelFactories: Partial<Record<WeaponId, WeaponModelFactoryFn>> = {};
 
   // Shared Rombie merged geometries & instanced contact shadow assets
   public readonly shadowDiscGeo: THREE.CircleGeometry;
@@ -441,11 +530,11 @@ export class AssetFactory {
     ctx.fillStyle = accentHex;
     ctx.font = 'bold 24px Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText(title, 128, 52);
+    ctx.fillText(title, 128, 52, 224);
 
     ctx.fillStyle = '#f4be42';
-    ctx.font = 'bold 22px monospace';
-    ctx.fillText(subtitle, 128, 92);
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText(subtitle, 128, 92, 224);
 
     const tex = this.trackTex(new THREE.CanvasTexture(c));
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -453,15 +542,46 @@ export class AssetFactory {
   }
 
   /**
-   * Registers an optional external model factory (e.g., future GLTFLoader wrapper).
-   * Returning null or throwing falls back cleanly to built-in procedural geometry.
+   * Registers an optional external model factory (e.g., future GLTFLoader wrapper),
+   * either globally or per individual weaponId. Returning null or throwing falls back cleanly.
    */
-  public registerModelFactory(factory: ExternalModelFactory | null): void {
-    this.externalFactory = factory;
+  public registerModelFactory(factory: ExternalModelFactory | null): void;
+  public registerModelFactory(weaponId: WeaponId, factory: WeaponModelFactoryFn | null): void;
+  public registerModelFactory(
+    factoryOrWeaponId: ExternalModelFactory | WeaponId | null,
+    weaponFactory?: WeaponModelFactoryFn | null
+  ): void {
+    if (typeof factoryOrWeaponId === 'string') {
+      if (weaponFactory) {
+        this.weaponModelFactories[factoryOrWeaponId] = weaponFactory;
+      } else {
+        delete this.weaponModelFactories[factoryOrWeaponId];
+      }
+      return;
+    }
+    this.externalFactory = factoryOrWeaponId;
   }
 
   public getWeaponAttachPoints(weaponId: WeaponId): WeaponAttachPoints {
     return DEFAULT_WEAPON_ATTACH_POINTS[weaponId];
+  }
+
+  private buildWeaponAnchors(root: THREE.Group, ap: WeaponAttachPoints): WeaponAnchorNodes {
+    const makeNode = (name: string, pos: THREE.Vector3): THREE.Object3D => {
+      const node = new THREE.Object3D();
+      node.name = name;
+      node.position.copy(pos);
+      root.add(node);
+      return node;
+    };
+    return {
+      muzzle: makeNode('attach_muzzle', ap.muzzle),
+      ejectPort: makeNode('attach_ejectPort', ap.ejectPort),
+      opticMount: makeNode('attach_opticMount', ap.opticMount),
+      foregrip: makeNode('attach_foregrip', ap.foregrip),
+      leftHandIK: makeNode('attach_leftHandIK', ap.leftHandIK),
+      rightHandIK: makeNode('attach_rightHandIK', ap.rightHandIK),
+    };
   }
 
   public createRombieMesh(variant: RombieArchetype = 'deckhand'): RombieRig {
@@ -545,11 +665,25 @@ export class AssetFactory {
 
   public createWeaponViewmodel(weaponId: WeaponId): WeaponViewmodelRig {
     const attachPoints = DEFAULT_WEAPON_ATTACH_POINTS[weaponId];
+    const perWeaponFactory = this.weaponModelFactories[weaponId];
+    if (perWeaponFactory) {
+      try {
+        const custom = perWeaponFactory(attachPoints);
+        if (custom) {
+          custom.root.scale.setScalar(attachPoints.rootScale);
+          if (!custom.anchors) custom.anchors = this.buildWeaponAnchors(custom.root, attachPoints);
+          return custom;
+        }
+      } catch {
+        // Automatic procedural fallback on external model load error
+      }
+    }
     if (this.externalFactory?.createWeaponViewmodel) {
       try {
         const custom = this.externalFactory.createWeaponViewmodel(weaponId, attachPoints);
         if (custom) {
           custom.root.scale.setScalar(attachPoints.rootScale);
+          if (!custom.anchors) custom.anchors = this.buildWeaponAnchors(custom.root, attachPoints);
           return custom;
         }
       } catch {
@@ -558,14 +692,24 @@ export class AssetFactory {
     }
 
     const root = new THREE.Group();
+    root.name = `weapon_${weaponId}`;
     root.scale.setScalar(attachPoints.rootScale);
+    const anchors = this.buildWeaponAnchors(root, attachPoints);
 
     const steelMat = this.trackMat(
       new THREE.MeshPhongMaterial({
         color: 0x4b5563,
         specular: 0xb6c8de,
         emissive: 0x10141a,
-        shininess: 65,
+        shininess: 68,
+      })
+    );
+    const darkMetalMat = this.trackMat(
+      new THREE.MeshPhongMaterial({
+        color: 0x222933,
+        specular: 0x7a8fa6,
+        emissive: 0x080b10,
+        shininess: 52,
       })
     );
     const brassMat = this.trackMat(
@@ -573,7 +717,7 @@ export class AssetFactory {
         color: 0xe6b64c,
         specular: 0xffebb0,
         emissive: 0x261a04,
-        shininess: 80,
+        shininess: 82,
       })
     );
     const woodMat = this.trackMat(
@@ -581,7 +725,15 @@ export class AssetFactory {
         color: 0x7c4a2a,
         specular: 0x4a2f1c,
         emissive: 0x140a04,
-        shininess: 12,
+        shininess: 14,
+      })
+    );
+    const oliveMat = this.trackMat(
+      new THREE.MeshPhongMaterial({
+        color: 0x3b4d38,
+        specular: 0x5c7357,
+        emissive: 0x0c120b,
+        shininess: 22,
       })
     );
     const flashMat = this.trackMat(
@@ -591,128 +743,204 @@ export class AssetFactory {
         opacity: 0.92,
       })
     );
+    const redDotMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
+    const holoDotMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x3ef0a0 }));
+    const acogDotMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffc857 }));
 
     if (weaponId === 'flintlock') {
-      // Grip
-      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.13, 0.075)), woodMat);
+      // Flintlock-1911: brass lower frame, brushed steel slide, walnut grip, crisp notched iron sights
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.13, 0.072)), woodMat);
       grip.position.set(0, -0.06, 0.05);
       grip.rotation.x = 0.28;
       root.add(grip);
 
-      // Lower frame + trigger guard
-      const frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.04, 0.24)), brassMat);
-      frame.position.set(0, 0.01, -0.04);
+      const frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.036, 0.23)), brassMat);
+      frame.position.set(0, 0.012, -0.035);
       root.add(frame);
 
-      // Slide / barrel
-      const slide = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.055, 0.28)), steelMat);
-      slide.position.set(0, 0.045, -0.055);
+      const triggerGuard = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.02, 0.034, 0.058)), brassMat);
+      triggerGuard.position.set(0, -0.018, -0.01);
+      root.add(triggerGuard);
+
+      const slide = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.048, 0.052, 0.27)), steelMat);
+      slide.position.set(0, 0.046, -0.055);
       root.add(slide);
 
-      // Flintlock hammer spur
-      const hammer = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.02, 0.045, 0.03)), brassMat);
-      hammer.position.set(0, 0.08, 0.07);
-      hammer.rotation.x = -0.35;
+      const barrelTip = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.05, 8)),
+        darkMetalMat
+      );
+      barrelTip.rotation.x = Math.PI / 2;
+      barrelTip.position.set(0, 0.046, -0.205);
+      root.add(barrelTip);
+
+      // Low-profile flintlock hammer spur tucked cleanly below the iron-sight channel
+      const hammer = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.014, 0.026, 0.022)), brassMat);
+      hammer.position.set(0, 0.048, 0.082);
+      hammer.rotation.x = -0.58;
       root.add(hammer);
 
-      // Front gold bead sight
-      const sight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.012, 0.018, 0.016)), brassMat);
-      sight.position.set(0, 0.08, -0.18);
-      root.add(sight);
+      // Rear iron U-notch ears (clear open channel around y = 0.088 center sightline)
+      const rearEarGeo = this.trackGeo(new THREE.BoxGeometry(0.011, 0.018, 0.014));
+      const rearL = new THREE.Mesh(rearEarGeo, darkMetalMat);
+      rearL.position.set(-0.017, 0.083, 0.048);
+      root.add(rearL);
+      const rearR = new THREE.Mesh(rearEarGeo, darkMetalMat);
+      rearR.position.set(0.017, 0.083, 0.048);
+      root.add(rearR);
 
-      // Muzzle flash cone
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.07, 0.16, 6)), flashMat);
+      // Slim front brass blade sight peeking cleanly inside the U-notch at y = 0.088
+      const frontBlade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.0045, 0.018, 0.01)), brassMat);
+      frontBlade.position.set(0, 0.08, -0.175);
+      root.add(frontBlade);
+
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.15, 6)), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     if (weaponId === 'smg') {
-      // Corsair SMG (drum-mag brass & steel pirate SMG)
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.09, 0.2)), woodMat);
-      stock.position.set(0, -0.02, 0.15);
-      root.add(stock);
+      // Corsair SMG: skeleton stock, brass receiver, suppressor, drum mag, foregrip, Reflex Red-Dot optic
+      const stockTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.018, 0.19)), darkMetalMat);
+      stockTop.position.set(0, 0.025, 0.17);
+      root.add(stockTop);
+      const stockBot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.18)), darkMetalMat);
+      stockBot.position.set(0, -0.028, 0.165);
+      stockBot.rotation.x = -0.12;
+      root.add(stockBot);
+      const buttPad = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.085, 0.022)), darkMetalMat);
+      buttPad.position.set(0, -0.005, 0.26);
+      root.add(buttPad);
 
-      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.075, 0.08, 0.28)), brassMat);
-      receiver.position.set(0, 0.02, -0.02);
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.07, 0.078, 0.27)), brassMat);
+      receiver.position.set(0, 0.022, -0.025);
       root.add(receiver);
 
       const shroud = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.26, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.16, 8)),
         steelMat
       );
       shroud.rotation.x = Math.PI / 2;
-      shroud.position.set(0, 0.03, -0.25);
+      shroud.position.set(0, 0.032, -0.23);
       root.add(shroud);
 
+      // Matte suppressor cylinder
+      const suppressor = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.18, 10)),
+        darkMetalMat
+      );
+      suppressor.rotation.x = Math.PI / 2;
+      suppressor.position.set(0, 0.032, -0.39);
+      root.add(suppressor);
+
+      // High-capacity drum mag
       const drumMag = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.055, 10)),
-        steelMat
+        this.trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.056, 12)),
+        darkMetalMat
       );
       drumMag.rotation.x = Math.PI / 2;
-      drumMag.position.set(0, -0.085, -0.06);
+      drumMag.position.set(0, -0.082, -0.075);
       root.add(drumMag);
 
-      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.11, 0.06)), woodMat);
+      // Angled vertical foregrip
+      const foregrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.03, 0.082, 0.032)), darkMetalMat);
+      foregrip.position.set(0, -0.035, -0.21);
+      foregrip.rotation.x = -0.16;
+      root.add(foregrip);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.048, 0.11, 0.058)), woodMat);
       grip.position.set(0, -0.065, 0.06);
       grip.rotation.x = 0.22;
       root.add(grip);
 
-      const sight = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.016, 0.004, 6, 10)), brassMat);
-      sight.position.set(0, 0.075, -0.14);
-      root.add(sight);
+      // Open Reflex Red-Dot optic housing centered strictly at (0, 0.094, -0.05)
+      const reflexBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.012, 0.068)), darkMetalMat);
+      reflexBase.position.set(0, 0.066, -0.05);
+      root.add(reflexBase);
+      const reflexFrame = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.024, 0.004, 6, 14)), darkMetalMat);
+      reflexFrame.position.set(0, 0.094, -0.05);
+      root.add(reflexFrame);
+      const reflexDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0028, 6, 6)), redDotMat);
+      reflexDot.position.set(0, 0.094, -0.05);
+      root.add(reflexDot);
 
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.08, 0.18, 6)), flashMat);
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.07, 0.15, 6)), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     if (weaponId === 'rifle') {
-      // Corsair Assault Rifle (carbine stock, curved mag, handguard, iron sights)
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.1, 0.22)), woodMat);
-      stock.position.set(0, -0.015, 0.18);
+      // Corsair Assault Rifle: carbine stock, picatinny rail, curved extended mag, foregrip, muzzle brake, Holo optic
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.1, 0.23)), woodMat);
+      stock.position.set(0, -0.016, 0.185);
       root.add(stock);
 
-      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.082, 0.3)), steelMat);
-      receiver.position.set(0, 0.025, -0.03);
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.066, 0.08, 0.31)), steelMat);
+      receiver.position.set(0, 0.026, -0.03);
       root.add(receiver);
 
-      const shroud = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.058, 0.068, 0.24)), brassMat);
-      shroud.position.set(0, 0.028, -0.26);
-      root.add(shroud);
+      const topRail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.034, 0.014, 0.34)), darkMetalMat);
+      topRail.position.set(0, 0.072, -0.09);
+      root.add(topRail);
+
+      const handguard = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.066, 0.24)), brassMat);
+      handguard.position.set(0, 0.028, -0.26);
+      root.add(handguard);
 
       const barrel = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.016, 0.018, 0.22, 8)),
-        steelMat
+        this.trackGeo(new THREE.CylinderGeometry(0.015, 0.017, 0.2, 8)),
+        darkMetalMat
       );
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.032, -0.46);
+      barrel.position.set(0, 0.034, -0.46);
       root.add(barrel);
 
-      const mag = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.14, 0.068)), steelMat);
-      mag.position.set(0, -0.08, -0.08);
-      mag.rotation.x = -0.22;
+      // Slotted muzzle brake
+      const muzzleBrake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.032, 0.03, 0.058)), darkMetalMat);
+      muzzleBrake.position.set(0, 0.034, -0.58);
+      root.add(muzzleBrake);
+
+      // Curved extended rifle mag
+      const mag = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 0.155, 0.066)), darkMetalMat);
+      mag.position.set(0, -0.088, -0.085);
+      mag.rotation.x = -0.24;
       root.add(mag);
 
-      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.046, 0.105, 0.055)), woodMat);
+      // Tactical foregrip
+      const foregrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.032, 0.085, 0.034)), darkMetalMat);
+      foregrip.position.set(0, -0.036, -0.25);
+      root.add(foregrip);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.105, 0.054)), woodMat);
       grip.position.set(0, -0.065, 0.06);
       grip.rotation.x = 0.24;
       root.add(grip);
 
-      const rearSight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.024, 0.025)), brassMat);
-      rearSight.position.set(0, 0.078, 0.04);
-      root.add(rearSight);
-
-      const frontSight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.012, 0.028, 0.016)), brassMat);
-      frontSight.position.set(0, 0.078, -0.35);
-      root.add(frontSight);
+      // Square Holographic Optic Hood centered at (0, 0.104, -0.04) with crisp emerald center reticle pip
+      const holoBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.046, 0.016, 0.075)), darkMetalMat);
+      holoBase.position.set(0, 0.082, -0.04);
+      root.add(holoBase);
+      const holoPostGeo = this.trackGeo(new THREE.BoxGeometry(0.007, 0.042, 0.068));
+      const holoL = new THREE.Mesh(holoPostGeo, darkMetalMat);
+      holoL.position.set(-0.022, 0.105, -0.04);
+      root.add(holoL);
+      const holoR = new THREE.Mesh(holoPostGeo, darkMetalMat);
+      holoR.position.set(0.022, 0.105, -0.04);
+      root.add(holoR);
+      const holoTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.007, 0.068)), darkMetalMat);
+      holoTop.position.set(0, 0.128, -0.04);
+      root.add(holoTop);
+      const holoPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0026, 6, 6)), holoDotMat);
+      holoPip.position.set(0, 0.104, -0.04);
+      root.add(holoPip);
 
       const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.085, 0.2, 6)), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
@@ -720,22 +948,22 @@ export class AssetFactory {
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     if (weaponId === 'shotgun') {
-      // Blunderbuss Shotgun (heavy wood stock, brass receiver, flared brass bell muzzle & pump forend)
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.24)), woodMat);
-      stock.position.set(0, -0.03, 0.17);
+      // Blunderbuss Shotgun: heavy walnut stock, brass receiver, flared brass bell muzzle, pump forend, rib iron sight
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.25)), woodMat);
+      stock.position.set(0, -0.032, 0.175);
       stock.rotation.x = 0.14;
       root.add(stock);
 
-      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.074, 0.084, 0.22)), brassMat);
-      receiver.position.set(0, 0.02, -0.02);
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.074, 0.084, 0.23)), brassMat);
+      receiver.position.set(0, 0.022, -0.02);
       root.add(receiver);
 
       const barrel = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.025, 0.028, 0.4, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.025, 0.028, 0.4, 10)),
         steelMat
       );
       barrel.rotation.x = Math.PI / 2;
@@ -744,27 +972,32 @@ export class AssetFactory {
 
       // Flared brass blunderbuss bell muzzle
       const muzzleBell = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.042, 0.026, 0.09, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.045, 0.026, 0.095, 10)),
         brassMat
       );
       muzzleBell.rotation.x = Math.PI / 2;
-      muzzleBell.position.set(0, 0.044, -0.55);
+      muzzleBell.position.set(0, 0.044, -0.555);
       root.add(muzzleBell);
 
       const underTube = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.36, 8)),
-        steelMat
+        darkMetalMat
       );
       underTube.rotation.x = Math.PI / 2;
       underTube.position.set(0, 0.008, -0.3);
       root.add(underTube);
 
-      const pump = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.064, 0.056, 0.17)), woodMat);
-      pump.position.set(0, -0.002, -0.27);
+      const pump = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.064, 0.056, 0.18)), woodMat);
+      pump.position.set(0, -0.004, -0.275);
       root.add(pump);
 
-      const bead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.014, 0.016, 0.016)), brassMat);
-      bead.position.set(0, 0.082, -0.54);
+      // Top sighting rib + brass bead aligned at y = 0.086
+      const rib = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.009, 0.42)), darkMetalMat);
+      rib.position.set(0, 0.072, -0.31);
+      root.add(rib);
+
+      const bead = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.008, 6, 6)), brassMat);
+      bead.position.set(0, 0.085, -0.54);
       root.add(bead);
 
       const sgFlashMat = this.trackMat(
@@ -776,50 +1009,166 @@ export class AssetFactory {
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
+    }
+
+    if (weaponId === 'lmg') {
+      // Harbor Saw LMG: boxy receiver, green belt ammo box + brass belt links, ventilated shroud, fluted barrel, ACOG optic
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.23)), darkMetalMat);
+      stock.position.set(0, -0.012, 0.2);
+      root.add(stock);
+
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.092, 0.096, 0.34)), steelMat);
+      receiver.position.set(0, 0.028, -0.03);
+      root.add(receiver);
+
+      // Feed tray top cover
+      const feedCover = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.082, 0.022, 0.22)), darkMetalMat);
+      feedCover.position.set(0, 0.082, -0.04);
+      root.add(feedCover);
+
+      // Under-mounted olive-drab 75-round belt ammo box + visible brass cartridge belt
+      const ammoBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.115, 0.11, 0.13)), oliveMat);
+      ammoBox.position.set(-0.028, -0.074, -0.065);
+      root.add(ammoBox);
+
+      const brassBelt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.032, 0.075, 0.065)), brassMat);
+      brassBelt.position.set(-0.056, -0.004, -0.065);
+      brassBelt.rotation.z = 0.22;
+      root.add(brassBelt);
+
+      // Ventilated barrel shroud + heavy fluted barrel + flash hider
+      const shroud = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.074, 0.074, 0.26)), darkMetalMat);
+      shroud.position.set(0, 0.036, -0.31);
+      root.add(shroud);
+
+      const heavyBarrel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.019, 0.022, 0.26, 8)),
+        steelMat
+      );
+      heavyBarrel.rotation.x = Math.PI / 2;
+      heavyBarrel.position.set(0, 0.038, -0.54);
+      root.add(heavyBarrel);
+
+      const flashHider = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.026, 0.022, 0.06, 8)),
+        brassMat
+      );
+      flashHider.rotation.x = Math.PI / 2;
+      flashHider.position.set(0, 0.038, -0.67);
+      root.add(flashHider);
+
+      // Heavy vertical foregrip & pistol grip
+      const foregrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.092, 0.038)), darkMetalMat);
+      foregrip.position.set(0, -0.045, -0.27);
+      root.add(foregrip);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.115, 0.06)), darkMetalMat);
+      grip.position.set(0, -0.068, 0.075);
+      grip.rotation.x = 0.24;
+      root.add(grip);
+
+      // ACOG Prism Optic centered at (0, 0.112, -0.05) with glowing amber pip
+      const acogMount = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.038, 0.018, 0.085)), darkMetalMat);
+      acogMount.position.set(0, 0.095, -0.05);
+      root.add(acogMount);
+      const acogTubeMat = this.trackMat(
+        new THREE.MeshPhongMaterial({
+          color: 0x222933,
+          specular: 0x7a8fa6,
+          emissive: 0x080b10,
+          shininess: 52,
+          side: THREE.DoubleSide,
+        })
+      );
+      const acogBody = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.024, 0.021, 0.11, 10, 1, true)),
+        acogTubeMat
+      );
+      acogBody.rotation.x = Math.PI / 2;
+      acogBody.position.set(0, 0.112, -0.055);
+      root.add(acogBody);
+      const acogRing = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.021, 0.0035, 6, 12)),
+        brassMat
+      );
+      acogRing.position.set(0, 0.112, 0.013);
+      root.add(acogRing);
+      const acogPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.003, 6, 6)), acogDotMat);
+      acogPip.position.set(0, 0.112, 0.012);
+      root.add(acogPip);
+
+      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.105, 0.22, 6)), flashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     if (weaponId === 'sniper') {
-      // Kraken Sniper Rifle (long timber chassis, fluted barrel, elevated brass telescopic scope)
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.105, 0.36)), woodMat);
+      // Kraken Sniper Rifle: marksman stock, bolt handle knob, long fluted barrel, brake, brass/steel sniper scope
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.105, 0.34)), woodMat);
       stock.position.set(0, -0.02, 0.14);
       root.add(stock);
+
+      const cheekRest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.058, 0.028, 0.14)), darkMetalMat);
+      cheekRest.position.set(0, 0.042, 0.15);
+      root.add(cheekRest);
 
       const chassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.064, 0.075, 0.32)), steelMat);
       chassis.position.set(0, 0.024, -0.14);
       root.add(chassis);
 
+      // Bolt handle arm & brass bolt knob on right side of receiver
+      const boltStem = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.014, 0.014)), steelMat);
+      boltStem.position.set(0.046, 0.036, 0.01);
+      root.add(boltStem);
+      const boltKnob = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.014, 8, 8)), brassMat);
+      boltKnob.position.set(0.068, 0.028, 0.01);
+      root.add(boltKnob);
+
       const longBarrel = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.016, 0.02, 0.48, 8)),
-        steelMat
+        this.trackGeo(new THREE.CylinderGeometry(0.015, 0.019, 0.48, 10)),
+        darkMetalMat
       );
       longBarrel.rotation.x = Math.PI / 2;
       longBarrel.position.set(0, 0.04, -0.5);
       root.add(longBarrel);
 
-      const brake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.044, 0.07)), brassMat);
+      const brake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.042, 0.07)), brassMat);
       brake.position.set(0, 0.04, -0.75);
       root.add(brake);
 
+      // Telescopic Sniper Scope centered at y = 0.102
       const scopeTube = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.28, 8)),
-        steelMat
+        this.trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.28, 10)),
+        darkMetalMat
       );
       scopeTube.rotation.x = Math.PI / 2;
-      scopeTube.position.set(0, 0.095, -0.09);
+      scopeTube.position.set(0, 0.102, -0.09);
       root.add(scopeTube);
 
-      const scopeRingF = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.034, 0.02)), brassMat);
-      scopeRingF.position.set(0, 0.07, -0.17);
+      const scopeBell = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.031, 0.024, 0.07, 10)),
+        darkMetalMat
+      );
+      scopeBell.rotation.x = Math.PI / 2;
+      scopeBell.position.set(0, 0.102, -0.25);
+      root.add(scopeBell);
+
+      const scopeRingF = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.038, 0.022)), brassMat);
+      scopeRingF.position.set(0, 0.076, -0.17);
       root.add(scopeRingF);
 
-      const scopeRingR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.034, 0.02)), brassMat);
-      scopeRingR.position.set(0, 0.07, -0.01);
+      const scopeRingR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.038, 0.022)), brassMat);
+      scopeRingR.position.set(0, 0.076, -0.01);
       root.add(scopeRingR);
 
       const lensMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x6bf7ff }));
-      const scopeLens = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.02, 8)), lensMat);
-      scopeLens.position.set(0, 0.095, 0.052);
+      const scopeLens = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.02, 10)), lensMat);
+      scopeLens.position.set(0, 0.102, 0.052);
       root.add(scopeLens);
 
       const sniperFlashMat = this.trackMat(
@@ -831,17 +1180,17 @@ export class AssetFactory {
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     if (weaponId === 'raygun') {
-      // Aether Ray Gun (retro-futuristic emerald energy core + brass emitter rings)
+      // Aether Ray Gun: retro-futuristic crimson body, emerald plasma core, brass emitter rings & holographic fin sight
       const rayBodyMat = this.trackMat(
         new THREE.MeshPhongMaterial({
           color: 0xc2392b,
           specular: 0xffb3a7,
           emissive: 0x1a0604,
-          shininess: 72,
+          shininess: 76,
         })
       );
       const energyGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x3ef0a0 }));
@@ -852,7 +1201,7 @@ export class AssetFactory {
       root.add(grip);
 
       const chassis = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.26, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.26, 10)),
         rayBodyMat
       );
       chassis.rotation.x = Math.PI / 2;
@@ -860,14 +1209,13 @@ export class AssetFactory {
       root.add(chassis);
 
       const barrelTip = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.014, 0.03, 0.16, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.014, 0.03, 0.16, 10)),
         steelMat
       );
       barrelTip.rotation.x = Math.PI / 2;
       barrelTip.position.set(0, 0.04, -0.24);
       root.add(barrelTip);
 
-      // Brass emitter fins + emerald plasma rings
       const coilGeo = this.trackGeo(new THREE.TorusGeometry(0.038, 0.008, 6, 10));
       for (let c = 0; c < 3; c++) {
         const ring = new THREE.Mesh(coilGeo, c === 1 ? energyGlowMat : brassMat);
@@ -879,9 +1227,12 @@ export class AssetFactory {
       plasmaCore.position.set(0, 0.065, -0.03);
       root.add(plasmaCore);
 
-      const finSight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.01, 0.03, 0.04)), energyGlowMat);
-      finSight.position.set(0, 0.082, -0.14);
+      const finSight = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.018, 0.0035, 6, 12)), brassMat);
+      finSight.position.set(0, 0.086, -0.12);
       root.add(finSight);
+      const finDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.003, 6, 6)), energyGlowMat);
+      finDot.position.set(0, 0.086, -0.12);
+      root.add(finDot);
 
       const rayFlashMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: 0x3ef0a0, transparent: true, opacity: 0.94 })
@@ -892,11 +1243,11 @@ export class AssetFactory {
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     if (weaponId === 'lavalauncher') {
-      // Magma Mortar (heavy iron launcher tube, brass bands, glowing molten core)
+      // Magma Mortar: heavy iron launcher tube, brass bands, glowing molten core
       const lavaGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff6a1a }));
 
       const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.11, 0.22)), woodMat);
@@ -905,7 +1256,7 @@ export class AssetFactory {
 
       const tube = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.058, 0.062, 0.56, 10)),
-        steelMat
+        darkMetalMat
       );
       tube.rotation.x = Math.PI / 2;
       tube.position.set(0, 0.042, -0.22);
@@ -927,7 +1278,7 @@ export class AssetFactory {
       root.add(magmaChamber);
 
       const sight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.028, 0.032, 0.018)), brassMat);
-      sight.position.set(0, 0.11, -0.42);
+      sight.position.set(0, 0.112, -0.4);
       root.add(sight);
 
       const lavaFlashMat = this.trackMat(
@@ -939,13 +1290,13 @@ export class AssetFactory {
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints };
+      return { root, muzzleFlash, attachPoints, anchors };
     }
 
     // Broadside Chaingun (rotary 4-barrel gatling + drum belt box + top brass handle)
     const motorHousing = new THREE.Mesh(
       this.trackGeo(new THREE.CylinderGeometry(0.078, 0.078, 0.24, 10)),
-      steelMat
+      darkMetalMat
     );
     motorHousing.rotation.x = Math.PI / 2;
     motorHousing.position.set(0, 0.015, -0.06);
@@ -963,7 +1314,7 @@ export class AssetFactory {
     handlePostR.position.set(0, 0.095, 0.04);
     root.add(handlePostR);
 
-    const drumAmmo = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.14)), woodMat);
+    const drumAmmo = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.14)), oliveMat);
     drumAmmo.position.set(-0.07, -0.055, -0.06);
     root.add(drumAmmo);
 
@@ -1001,7 +1352,7 @@ export class AssetFactory {
     muzzleFlash.visible = false;
     root.add(muzzleFlash);
 
-    return { root, muzzleFlash, attachPoints };
+    return { root, muzzleFlash, attachPoints, anchors };
   }
 
   public createArena(): ArenaBuildResult {
@@ -1196,6 +1547,15 @@ export class AssetFactory {
         } else if (obs.id === 'armory_mystery_box') {
           // Handled separately as interactive Mystery Box chest with animated lid
           continue;
+        } else if (obs.id === 'armory_merc_kiosk') {
+          // Armory Mercenary Contract Desk & Field Radio in NE interior
+          pushColoredBox(armoryParts, w, obs.height * 0.84, d, cx, obs.height * 0.42, cz, 0x26445e);
+          pushColoredBox(armoryParts, w + 0.08, obs.height * 0.16, d + 0.08, cx, obs.height * 0.92, cz, 0xd4a442);
+          // Radio transceiver box + antenna spire atop desk
+          pushColoredBox(armoryParts, 0.36, 0.24, 0.28, cx - 0.18, obs.height + 0.12, cz - 0.05, 0x2c3642);
+          pushColoredBox(armoryParts, 0.04, 0.56, 0.04, cx - 0.28, obs.height + 0.44, cz - 0.05, 0x3ef0a0);
+          // Clipboard ledger
+          pushColoredBox(armoryParts, 0.28, 0.04, 0.34, cx + 0.22, obs.height + 0.02, cz + 0.12, 0xe8d9b5);
         } else if (obs.id === 'armory_grenade_station') {
           // Grenade & Claymore Station rack along East interior wall
           pushColoredBox(armoryParts, w, obs.height * 0.86, d, cx, obs.height * 0.43, cz, 0x3b2f24);
@@ -1503,6 +1863,12 @@ export class AssetFactory {
     armoryParts.push(this.colorizeGeometry(sniperDisplay, 0x7cf8ff));
     sniperDisplay.dispose();
 
+    // Exterior Riot Shield Duo Terminal Console mounted on South-East front stone pier (clear of South door & SE window)
+    const rk = CONFIG.ARMORY_RIOT_KIOSK_POS;
+    pushColoredBox(armoryParts, 0.56, 1.38, 0.24, rk.x, 0.69, rk.z, 0x26313d);
+    pushColoredBox(armoryParts, 0.62, 0.14, 0.3, rk.x, 1.42, rk.z + 0.02, 0xd4a442);
+    pushColoredBox(armoryParts, 0.44, 0.28, 0.06, rk.x, 1.12, rk.z + 0.13, 0x29b6f6);
+
     if (armoryParts.length > 0) {
       const armoryMat = this.trackMat(
         new THREE.MeshLambertMaterial({
@@ -1607,6 +1973,17 @@ export class AssetFactory {
     signEast.rotation.y = Math.PI / 2;
     group.add(signEast);
 
+    const riotPlaque = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.92, 0.44)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('RIOT DUO', '1,000 DOUBLOONS', '#61d8ff', '#0d1a26'),
+        })
+      )
+    );
+    riotPlaque.position.set(rk.x, 1.76, rk.z + 0.06);
+    group.add(riotPlaque);
+
     const plaqueGeo = this.trackGeo(new THREE.PlaneGeometry(1.45, 0.65));
     const riflePlaque = new THREE.Mesh(
       plaqueGeo,
@@ -1655,6 +2032,18 @@ export class AssetFactory {
     ammoBoxPlaque.position.set(CONFIG.ARMORY_AMMO_BOX_POS.x + 0.45, 1.08, CONFIG.ARMORY_AMMO_BOX_POS.z + 0.45);
     ammoBoxPlaque.rotation.y = Math.PI / 4;
     group.add(ammoBoxPlaque);
+
+    const mercPlaque = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(1.15, 0.52)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('MERCENARY', '1,500 DOUBLOONS', '#7cf8ff', '#112233'),
+          side: THREE.DoubleSide,
+        })
+      )
+    );
+    mercPlaque.position.set(CONFIG.ARMORY_MERC_KIOSK_POS.x + 0.15, 1.48, CONFIG.ARMORY_MERC_KIOSK_POS.z + 0.36);
+    group.add(mercPlaque);
 
     const grenadePlaque = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(1.55, 0.68)),
@@ -1885,6 +2274,7 @@ export class AssetFactory {
       smg: 0x6bf7c5,
       rifle: 0xf4d35e,
       shotgun: 0xff8f44,
+      lmg: 0xffc857,
       sniper: 0x7cf8ff,
       raygun: 0x3ef0a0,
       lavalauncher: 0xff5a1f,

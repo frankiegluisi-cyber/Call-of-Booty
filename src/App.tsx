@@ -61,9 +61,13 @@ export default function App() {
         onTouchFire={(held) => engineRef.current?.setTouchFire(held)}
         onTouchTapFire={() => engineRef.current?.triggerTouchTapFire()}
         onToggleAds={() => engineRef.current?.toggleAds()}
+        onTouchSteady={(held) => engineRef.current?.setTouchSteady(held)}
+        onToggleSniperAutoUnscope={() => engineRef.current?.toggleSniperAutoUnscope()}
+        onToggleAutoSteadyScope={() => engineRef.current?.toggleAutoSteadyScope()}
         onTriggerJump={() => engineRef.current?.triggerJump()}
         onTriggerReload={() => engineRef.current?.triggerReload()}
         onTriggerInteract={() => engineRef.current?.triggerInteract()}
+        onTouchInteractHeld={(held) => engineRef.current?.setTouchInteractHeld(held)}
         onThrowGrenade={() => engineRef.current?.triggerThrowGrenade()}
         onPlaceClaymore={() => engineRef.current?.triggerPlaceClaymore()}
       />

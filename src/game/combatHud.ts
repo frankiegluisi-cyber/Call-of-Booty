@@ -1,6 +1,7 @@
 export type FloatingPointKind = 'hit' | 'body_kill' | 'head_kill' | 'melee_kill';
 
 export const FLOATING_POINT_POOL_SIZE = 16;
+export const RETICLE_HIT_POOL_SIZE = 10;
 export const DAMAGE_INDICATOR_POOL_SIZE = 4;
 
 interface FloatingPointSlot {
@@ -11,6 +12,15 @@ interface FloatingPointSlot {
   startY: number;
   driftY: number;
   baseScale: number;
+  el: HTMLElement | null;
+}
+
+interface ReticleHitSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  startX: number;
+  driftY: number;
   el: HTMLElement | null;
 }
 
@@ -83,9 +93,11 @@ export function computeDamageVignetteOpacity(
  */
 export class CombatHudController {
   private readonly pointsPool: FloatingPointSlot[] = [];
+  private readonly reticleHitPool: ReticleHitSlot[] = [];
   private readonly damagePool: DamageIndicatorSlot[] = [];
   private vignetteEl: HTMLElement | null = null;
   private pointCursor = 0;
+  private reticleHitCursor = 0;
   private damageCursor = 0;
   private lastVignetteOpacity = -1;
 
@@ -99,6 +111,16 @@ export class CombatHudController {
         startY: 0,
         driftY: -48,
         baseScale: 1,
+        el: null,
+      });
+    }
+    for (let i = 0; i < RETICLE_HIT_POOL_SIZE; i++) {
+      this.reticleHitPool.push({
+        active: false,
+        life: 0,
+        maxLife: 0.45,
+        startX: 0,
+        driftY: -22,
         el: null,
       });
     }
@@ -123,6 +145,13 @@ export class CombatHudController {
     for (let i = 0; i < FLOATING_POINT_POOL_SIZE; i++) {
       this.pointsPool[i].el = fpRoot
         ? (fpRoot.children[i] as HTMLElement | undefined) ?? null
+        : null;
+    }
+
+    const rhpRoot = document.getElementById('reticle-hit-points');
+    for (let i = 0; i < RETICLE_HIT_POOL_SIZE; i++) {
+      this.reticleHitPool[i].el = rhpRoot
+        ? (rhpRoot.children[i] as HTMLElement | undefined) ?? null
         : null;
     }
 
@@ -192,6 +221,34 @@ export class CombatHudController {
     }
   }
 
+  public spawnReticleHitMarker(amount = 10, jitterRoll = Math.random()): void {
+    if (amount <= 0) return;
+    const slot = this.reticleHitPool[this.reticleHitCursor];
+    this.reticleHitCursor = (this.reticleHitCursor + 1) % RETICLE_HIT_POOL_SIZE;
+
+    const jitterX = (Math.max(0, Math.min(1, jitterRoll)) * 2 - 1) * 14; // -14px..+14px
+    slot.active = true;
+    slot.maxLife = 0.45;
+    slot.life = slot.maxLife;
+    slot.startX = jitterX;
+    slot.driftY = -22;
+
+    const el = slot.el;
+    if (el) {
+      el.textContent = `+${amount}`;
+      el.style.opacity = '1';
+      el.style.transform = `translate3d(${jitterX.toFixed(1)}px, 0px, 0)`;
+    }
+  }
+
+  public getActiveReticleHitCount(): number {
+    let count = 0;
+    for (let i = 0; i < RETICLE_HIT_POOL_SIZE; i++) {
+      if (this.reticleHitPool[i].active) count++;
+    }
+    return count;
+  }
+
   public triggerDamageIndicator(attackerX: number, attackerZ: number): void {
     // Reuse an existing slot pointing near the same attacker if active, else round-robin
     let slot = this.damagePool[this.damageCursor];
@@ -248,6 +305,28 @@ export class CombatHudController {
       }
     }
 
+    // 1.5. Update pooled crosshair "+10" hit markers (GPU translate3d + opacity only)
+    for (let i = 0; i < RETICLE_HIT_POOL_SIZE; i++) {
+      const r = this.reticleHitPool[i];
+      if (!r.active) continue;
+      r.life -= dt;
+      const el = r.el;
+      if (r.life <= 0) {
+        r.active = false;
+        r.life = 0;
+        if (el) el.style.opacity = '0';
+        continue;
+      }
+      if (el) {
+        const progress = 1 - r.life / r.maxLife;
+        const easeOut = 1 - (1 - progress) * (1 - progress);
+        const y = r.driftY * easeOut;
+        const opacity = progress < 0.2 ? 1 : Math.max(0, 1 - (progress - 0.2) / 0.8);
+        el.style.opacity = opacity.toFixed(2);
+        el.style.transform = `translate3d(${r.startX.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      }
+    }
+
     // 2. Update pooled directional crimson damage arcs (re-rotated live as player turns)
     for (let i = 0; i < DAMAGE_INDICATOR_POOL_SIZE; i++) {
       const d = this.damagePool[i];
@@ -294,6 +373,13 @@ export class CombatHudController {
         this.pointsPool[i].el!.style.opacity = '0';
       }
     }
+    for (let i = 0; i < RETICLE_HIT_POOL_SIZE; i++) {
+      this.reticleHitPool[i].active = false;
+      this.reticleHitPool[i].life = 0;
+      if (this.reticleHitPool[i].el) {
+        this.reticleHitPool[i].el!.style.opacity = '0';
+      }
+    }
     for (let i = 0; i < DAMAGE_INDICATOR_POOL_SIZE; i++) {
       this.damagePool[i].active = false;
       this.damagePool[i].life = 0;
@@ -302,6 +388,7 @@ export class CombatHudController {
       }
     }
     this.pointCursor = 0;
+    this.reticleHitCursor = 0;
     this.damageCursor = 0;
     this.lastVignetteOpacity = 0;
     if (this.vignetteEl) {

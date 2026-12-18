@@ -1,40 +1,20 @@
-export type WeaponId =
-  | 'flintlock'
-  | 'smg'
-  | 'rifle'
-  | 'shotgun'
-  | 'sniper'
-  | 'raygun'
-  | 'lavalauncher'
-  | 'chaingun';
+export {
+  ALL_WEAPONS,
+  MYSTERY_BOX_POOL,
+  WEAPONS,
+  getPackAPunchedSpec,
+  type BarrelAttachment,
+  type FireMode,
+  type MagAttachment,
+  type OpticAttachment,
+  type ProjectileType,
+  type StockAttachment,
+  type WeaponAttachmentSlots,
+  type WeaponId,
+  type WeaponSpec,
+} from './weapons';
 
 export type RombieArchetype = 'deckhand' | 'cutthroat' | 'quartermaster';
-
-export interface WeaponSpec {
-  id: WeaponId;
-  name: string;
-  role: string;
-  damage: number;
-  headshotMultiplier: number;
-  fireRate: number; // rounds per second
-  semiAuto: boolean;
-  magSize: number;
-  maxReserve: number; // -1 for infinite
-  reloadTime: number; // seconds
-  spreadHip: number; // radians
-  spreadAds: number; // radians
-  recoilKick: number;
-  range: number;
-  tracerColor: number;
-  pellets?: number;
-  pierceCount?: number;
-  splashRadius?: number;
-  splashDamage?: number;
-  isLavaLauncher?: boolean;
-  adsFov?: number;
-  knockback?: number;
-  fovPunch?: number;
-}
 
 export interface WindowCutout {
   axis: 'x' | 'z';
@@ -106,8 +86,16 @@ export const CONFIG = {
   MELEE_COOLDOWN: 0.55,
   MELEE_COS_HALF_ANGLE: 0.55,
 
-  // Armory Hub Doors, Mystery Box & Grenade/Claymore Station
+  // Armory Hub Doors, Boarded Windows, Mystery Box & Grenade/Claymore Station
   ARMORY_DOOR_COST: 750,
+  WINDOW_MAX_BOARDS: 6,
+  WINDOW_BOARD_RIP_S: 1.25,
+  WINDOW_VAULT_DURATION_S: 0.85,
+  PLAYER_WINDOW_REPAIR_S: 0.65,
+  WINDOW_REPAIR_POINTS: 10,
+  WINDOW_REPAIR_MAX_PAID_BOARDS_PER_WAVE: 12,
+  MERC_WINDOW_REPAIR_S: 2.0,
+  MERC_REPAIR_AWARDS_POINTS: false,
   MYSTERY_BOX_COST: 950,
   MYSTERY_BOX_SPIN_TIME: 2.5,
   MYSTERY_BOX_EXPIRE_TIME: 10.0,
@@ -142,6 +130,8 @@ export const CONFIG = {
   PIER_GATE_COST: 750,
   PERK_JUGG_COST: 2000,
   PERK_JUGG_MAX_HP: 160,
+  MERC_COST: 1500,
+  RIOT_DUO_COST: 1000,
   INTERACT_RANGE: 3.4,
   ARMORY_INTERACT_RANGE: 2.5,
 
@@ -154,8 +144,10 @@ export const CONFIG = {
   ARMORY_INTERIOR: { minX: -7.55, maxX: 7.55, minZ: -6.05, maxZ: 5.05 },
   ARMORY_DOORS: [
     { id: 0, label: 'South' as const, x: 0, z: 5.275, axis: 'x' as const, cost: 750 },
-    { id: 1, label: 'East' as const, x: 7.775, z: -0.5, axis: 'z' as const, cost: 750 },
-    { id: 2, label: 'North' as const, x: 0, z: -6.275, axis: 'x' as const, cost: 750 },
+  ],
+  ARMORY_WINDOWS: [
+    { id: 0, label: 'East' as const, x: 7.775, z: -0.5, axis: 'z' as const },
+    { id: 1, label: 'North' as const, x: 0, z: -6.275, axis: 'x' as const },
   ],
   ARMORY_MYSTERY_BOX_POS: { x: -6.8, y: 1.0, z: -0.5 },
   ARMORY_GRENADE_STATION_POS: { x: 6.8, y: 0.95, z: 2.8 },
@@ -165,14 +157,16 @@ export const CONFIG = {
   ARMORY_SHOTGUN_POS: { x: 7.35, y: 1.45, z: -3.2 },
   ARMORY_SNIPER_POS: { x: 7.35, y: 1.45, z: -5.0 },
   ARMORY_AMMO_BOX_POS: { x: -6.8, y: 0.78, z: -5.3 },
+  ARMORY_MERC_KIOSK_POS: { x: 3.2, y: 0.95, z: -4.4 },
+  ARMORY_RIOT_KIOSK_POS: { x: 1.65, y: 1.15, z: 5.62 },
 
   // Playable bounds (expanded West/North/South so 4m+ kiting lanes surround the 16m×12m Armory)
   COURTYARD_BOUNDS: { minX: -20.5, maxX: 17.5, minZ: -20.5, maxZ: 20.5 },
   PIER_BOUNDS: { minX: 17.5, maxX: 35.5, minZ: -6.5, maxZ: 6.5 },
   PIER_GATEWAY_Z: { minZ: -3.2, maxZ: 3.2 },
 
-  // Spawn inside the center-back of the Armory facing South (+Z) toward the main Courtyard door
-  PLAYER_SPAWN: { x: 0, z: -3.2, yaw: Math.PI },
+  // Spawn in open South courtyard facing North (-Z, yaw = 0) toward South Armory Door
+  PLAYER_SPAWN: { x: 0, z: 12.2, yaw: 0 },
 
   // Colors & Atmosphere
   COLORS: {
@@ -193,180 +187,7 @@ export const CONFIG = {
   },
 } as const;
 
-export const MYSTERY_BOX_POOL: readonly WeaponId[] = [
-  'smg',
-  'rifle',
-  'shotgun',
-  'sniper',
-  'raygun',
-  'lavalauncher',
-  'chaingun',
-];
 
-export const WEAPONS: Record<WeaponId, WeaponSpec> = {
-  flintlock: {
-    id: 'flintlock',
-    name: 'Flintlock-1911',
-    role: 'Semi-Auto Sidearm · High Precision',
-    damage: 38,
-    headshotMultiplier: CONFIG.HEADSHOT_MULTIPLIER,
-    fireRate: 5.2,
-    semiAuto: true,
-    magSize: 8,
-    maxReserve: -1, // infinite reserve
-    reloadTime: 1.15,
-    spreadHip: 0.014,
-    spreadAds: 0.002,
-    recoilKick: 0.055,
-    range: 85,
-    tracerColor: 0xffd175,
-    adsFov: CONFIG.FOV_ADS,
-    fovPunch: 0.7,
-  },
-  smg: {
-    id: 'smg',
-    name: 'Corsair SMG',
-    role: 'Rapid-Fire Submachine Gun · Crowd Shredder',
-    damage: 25,
-    headshotMultiplier: CONFIG.HEADSHOT_MULTIPLIER,
-    fireRate: 11.5,
-    semiAuto: false,
-    magSize: 30,
-    maxReserve: 180,
-    reloadTime: 1.45,
-    spreadHip: 0.032,
-    spreadAds: 0.008,
-    recoilKick: 0.028,
-    range: 75,
-    tracerColor: 0x6bf7c5,
-    adsFov: 54,
-    fovPunch: 0.35,
-  },
-  rifle: {
-    id: 'rifle',
-    name: 'Corsair Assault Rifle',
-    role: 'Full-Auto Carbine · Versatile Mid-Range',
-    damage: 34,
-    headshotMultiplier: CONFIG.HEADSHOT_MULTIPLIER,
-    fireRate: 8.5,
-    semiAuto: false,
-    magSize: 30,
-    maxReserve: 210,
-    reloadTime: 1.6,
-    spreadHip: 0.024,
-    spreadAds: 0.0035,
-    recoilKick: 0.038,
-    range: 100,
-    tracerColor: 0xf4d35e,
-    adsFov: 48,
-    fovPunch: 0.55,
-  },
-  shotgun: {
-    id: 'shotgun',
-    name: 'Blunderbuss Shotgun',
-    role: '6-Shell Pump Scattergun · Heavy Close Knockback',
-    damage: 26,
-    headshotMultiplier: 1.85,
-    fireRate: 1.35,
-    semiAuto: true,
-    magSize: 6,
-    maxReserve: 48,
-    reloadTime: 1.85,
-    spreadHip: 0.076,
-    spreadAds: 0.046,
-    recoilKick: 0.125,
-    range: 34,
-    tracerColor: 0xff8f44,
-    pellets: 7,
-    adsFov: 58,
-    knockback: 4.8,
-    fovPunch: 3.4,
-  },
-  sniper: {
-    id: 'sniper',
-    name: 'Kraken Sniper Rifle',
-    role: 'Bolt-Action Marksman · 3-Target Piercing',
-    damage: 115,
-    headshotMultiplier: 3.0,
-    fireRate: 1.0,
-    semiAuto: true,
-    magSize: 5,
-    maxReserve: 35,
-    reloadTime: 2.1,
-    spreadHip: 0.042,
-    spreadAds: 0.0008,
-    recoilKick: 0.14,
-    range: 140,
-    tracerColor: 0x7cf8ff,
-    pierceCount: 3,
-    adsFov: 34,
-    fovPunch: 2.4,
-  },
-  raygun: {
-    id: 'raygun',
-    name: 'Aether Ray Gun',
-    role: 'Wonder Plasma Pistol · Splash Blast',
-    damage: 135,
-    headshotMultiplier: 2.2,
-    fireRate: 3.4,
-    semiAuto: true,
-    magSize: 20,
-    maxReserve: 120,
-    reloadTime: 1.55,
-    spreadHip: 0.012,
-    spreadAds: 0.0025,
-    recoilKick: 0.068,
-    range: 90,
-    tracerColor: 0x3ef0a0,
-    splashRadius: 2.4,
-    splashDamage: 85,
-    adsFov: 52,
-    knockback: 2.6,
-    fovPunch: 1.4,
-  },
-  lavalauncher: {
-    id: 'lavalauncher',
-    name: 'Magma Mortar',
-    role: 'Lava Launcher · Leaves Molten Pools',
-    damage: CONFIG.LAVA_DIRECT_DAMAGE,
-    headshotMultiplier: 1.5,
-    fireRate: 1.1,
-    semiAuto: true,
-    magSize: 4,
-    maxReserve: 24,
-    reloadTime: 2.2,
-    spreadHip: 0.018,
-    spreadAds: 0.005,
-    recoilKick: 0.135,
-    range: 65,
-    tracerColor: CONFIG.COLORS.LAVA_ORANGE,
-    splashRadius: CONFIG.LAVA_BLAST_RADIUS,
-    splashDamage: CONFIG.LAVA_DIRECT_DAMAGE,
-    isLavaLauncher: true,
-    adsFov: 56,
-    knockback: 5.2,
-    fovPunch: 3.0,
-  },
-  chaingun: {
-    id: 'chaingun',
-    name: 'Broadside Chaingun',
-    role: 'Rotary Heavy Gatling · 80-Round Belt',
-    damage: 28,
-    headshotMultiplier: 2.0,
-    fireRate: 14.0,
-    semiAuto: false,
-    magSize: 80,
-    maxReserve: 320,
-    reloadTime: 2.4,
-    spreadHip: 0.036,
-    spreadAds: 0.014,
-    recoilKick: 0.022,
-    range: 85,
-    tracerColor: 0xffd54f,
-    adsFov: 52,
-    fovPunch: 0.3,
-  },
-};
 
 export const ARENA_OBSTACLES: RectObstacle[] = [
   // West cargo container lane (leaves 4m+ clear walkway around expanded Armory)
@@ -512,6 +333,15 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     minZ: 1.75,
     maxZ: 3.85,
     height: 0.96,
+    kind: 'armory',
+  },
+  {
+    id: 'armory_merc_kiosk',
+    minX: 2.65,
+    maxX: 3.75,
+    minZ: -4.85,
+    maxZ: -3.95,
+    height: 1.02,
     kind: 'armory',
   },
 

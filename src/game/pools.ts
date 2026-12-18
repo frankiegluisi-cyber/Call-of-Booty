@@ -1,9 +1,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ARENA_OBSTACLES, CONFIG, RombieArchetype } from './config';
+import { ARENA_OBSTACLES, CONFIG, RombieArchetype, WeaponId } from './config';
 import { AssetFactory, RombieRig } from './assets';
-import { HitboxTarget } from './hitboxes';
-import type { ArmoryDoorState } from './armory';
+import {
+  BarricadeBallisticTarget,
+  createHitResult,
+  createWorldHitResult,
+  HitboxTarget,
+  HitZone,
+  raycastArenaObstacles,
+  raycastArmoryDoors,
+  raycastArmoryWindows,
+  raycastBarricades,
+  raycastRombiesPiercing,
+  WorldSurfaceKind,
+} from './hitboxes';
+import type { ArmoryDoorState, ArmoryWindowState } from './armory';
 
 export type RombieAttackState = 'chase' | 'windup' | 'lunge' | 'recover';
 
@@ -33,6 +45,16 @@ export interface RombieEntity {
   attackHitApplied: boolean;
   targetBarricadeIndex: number;
   targetDoorIndex: number;
+  targetWindowIndex: number;
+  targetRiotIndex: number;
+  windowRipTimer: number;
+  isVaultingWindow: boolean;
+  vaultTimer: number;
+  vaultDuration: number;
+  vaultStartX: number;
+  vaultStartZ: number;
+  vaultEndX: number;
+  vaultEndZ: number;
   dyingTimer: number;
   isDying: boolean;
   flankSign: number;
@@ -40,6 +62,10 @@ export interface RombieEntity {
   staggerPitch: number;
   staggerRoll: number;
   headPopped: boolean;
+  stuckTimer: number;
+  lastCheckX: number;
+  lastCheckZ: number;
+  unstuckCheckAccum: number;
 }
 
 interface TracerSlot {
@@ -115,6 +141,63 @@ interface LavaPoolSlot {
   mat: THREE.MeshBasicMaterial;
 }
 
+const MAX_BALLISTIC_PROJECTILES = 16;
+
+interface BallisticProjectileSlot {
+  active: boolean;
+  weaponId: WeaponId;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  drop: number;
+  distanceTraveled: number;
+  maxRange: number;
+  remainingPenetration: number;
+  penetrationPassIndex: number;
+  colorHex: number;
+  splashRadius: number;
+  splashDamage: number;
+  knockback: number;
+  hitIds: Int32Array;
+  hitIdCount: number;
+}
+
+export interface BallisticHitCallbacks {
+  onRombieHit: (
+    weaponId: WeaponId,
+    targetIndex: number,
+    zone: HitZone,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    distanceM: number,
+    penetrationPassIndex: number,
+    dirX: number,
+    dirZ: number,
+    knockback: number
+  ) => void;
+  onWorldHit: (
+    weaponId: WeaponId,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    surface: WorldSurfaceKind
+  ) => void;
+  onSplash: (
+    weaponId: WeaponId,
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    damage: number,
+    colorHex: number,
+    excludeTargetIndex: number
+  ) => void;
+}
+
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -124,6 +207,15 @@ const _shadowXAxis = new THREE.Vector3(1, 0, 0);
 const _shadowQuat = new THREE.Quaternion().setFromAxisAngle(_shadowXAxis, -Math.PI / 2);
 const _dir = new THREE.Vector3();
 const _color = new THREE.Color();
+const _bOrigin = new THREE.Vector3();
+const _bDir = new THREE.Vector3();
+const _bWorldHit = createWorldHitResult();
+const _bHitResults = [
+  createHitResult(),
+  createHitResult(),
+  createHitResult(),
+  createHitResult(),
+];
 
 function colorizeGeo(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
   const nonIdx = geo.index ? geo.toNonIndexed() : geo.clone();
@@ -146,7 +238,8 @@ function pointBlockedByArena(
   z: number,
   radius: number,
   doors: readonly ArmoryDoorState[],
-  pierUnlocked: boolean
+  pierUnlocked: boolean,
+  windows: readonly ArmoryWindowState[] = []
 ): boolean {
   const bounds = x > 17.5 && pierUnlocked ? CONFIG.PIER_BOUNDS : CONFIG.COURTYARD_BOUNDS;
   if (x - radius < bounds.minX || x + radius > bounds.maxX || z - radius < bounds.minZ || z + radius > bounds.maxZ) {
@@ -165,13 +258,25 @@ function pointBlockedByArena(
   }
   for (let i = 0; i < doors.length; i++) {
     const d = doors[i];
-    if (d.purchasedOpen || d.broken || d.isOpen) continue;
+    if (d.broken || d.isOpen) continue;
     if (
       x + radius >= d.minX &&
       x - radius <= d.maxX &&
       z + radius >= d.minZ &&
       z - radius <= d.maxZ &&
       (y < 1.05 || y > 1.65)
+    ) {
+      return true;
+    }
+  }
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    if (
+      x + radius >= w.minX &&
+      x - radius <= w.maxX &&
+      z + radius >= w.minZ &&
+      z - radius <= w.maxZ &&
+      (y < 0.95 || y > 2.15)
     ) {
       return true;
     }
@@ -200,6 +305,7 @@ export class ObjectPools {
   public readonly shadowInstanced: THREE.InstancedMesh;
   public readonly tracerInstanced: THREE.InstancedMesh;
   public readonly sparkInstanced: THREE.InstancedMesh;
+  public readonly ballisticInstanced: THREE.InstancedMesh;
 
   private readonly tracers: TracerSlot[] = [];
   private readonly sparks: SparkSlot[] = [];
@@ -207,14 +313,18 @@ export class ObjectPools {
   private readonly claymores: ClaymoreSlot[] = [];
   private readonly lavaProjectiles: LavaProjectileSlot[] = [];
   private readonly lavaPools: LavaPoolSlot[] = [];
+  private readonly ballisticProjectiles: BallisticProjectileSlot[] = [];
   private tracerCursor = 0;
   private sparkCursor = 0;
+  private ballisticCursor = 0;
   private shadowsWereActive = false;
 
   private readonly tracerGeo: THREE.BoxGeometry;
   private readonly tracerMat: THREE.MeshBasicMaterial;
   private readonly sparkGeo: THREE.BoxGeometry;
   private readonly sparkMat: THREE.MeshBasicMaterial;
+  private readonly ballisticGeo: THREE.BoxGeometry;
+  private readonly ballisticMat: THREE.MeshBasicMaterial;
   private readonly grenadeGeo: THREE.BufferGeometry;
   private readonly grenadeMat: THREE.MeshLambertMaterial;
   private readonly claymoreGeo: THREE.BufferGeometry;
@@ -270,6 +380,16 @@ export class ObjectPools {
         attackHitApplied: false,
         targetBarricadeIndex: -1,
         targetDoorIndex: -1,
+        targetWindowIndex: -1,
+        targetRiotIndex: -1,
+        windowRipTimer: 0,
+        isVaultingWindow: false,
+        vaultTimer: 0,
+        vaultDuration: CONFIG.WINDOW_VAULT_DURATION_S,
+        vaultStartX: 0,
+        vaultStartZ: 0,
+        vaultEndX: 0,
+        vaultEndZ: 0,
         dyingTimer: 0,
         isDying: false,
         flankSign: i % 2 === 0 ? 1 : -1,
@@ -277,6 +397,10 @@ export class ObjectPools {
         staggerPitch: 0,
         staggerRoll: 0,
         headPopped: false,
+        stuckTimer: 0,
+        lastCheckX: 0,
+        lastCheckZ: 0,
+        unstuckCheckAccum: 0,
       });
     }
 
@@ -463,6 +587,48 @@ export class ObjectPools {
         mat,
       });
     }
+
+    // 9. Pre-allocate 16 Fast Ballistic Projectiles (Sniper rounds, Ray Gun plasma bolts) via single InstancedMesh
+    this.ballisticGeo = new THREE.BoxGeometry(0.06, 0.06, 1.0);
+    this.ballisticMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.ballisticInstanced = new THREE.InstancedMesh(
+      this.ballisticGeo,
+      this.ballisticMat,
+      MAX_BALLISTIC_PROJECTILES
+    );
+    this.ballisticInstanced.frustumCulled = false;
+    this.ballisticInstanced.count = MAX_BALLISTIC_PROJECTILES;
+    scene.add(this.ballisticInstanced);
+
+    _scale.set(0, 0, 0);
+    _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
+    for (let i = 0; i < MAX_BALLISTIC_PROJECTILES; i++) {
+      this.ballisticProjectiles.push({
+        active: false,
+        weaponId: 'sniper',
+        x: 0,
+        y: -100,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        drop: 0,
+        distanceTraveled: 0,
+        maxRange: 120,
+        remainingPenetration: 1,
+        penetrationPassIndex: 0,
+        colorHex: 0x7cf8ff,
+        splashRadius: 0,
+        splashDamage: 0,
+        knockback: 0,
+        hitIds: new Int32Array(6),
+        hitIdCount: 0,
+      });
+      this.ballisticInstanced.setMatrixAt(i, _mat4);
+      this.ballisticInstanced.setColorAt(i, _color.setHex(0x7cf8ff));
+    }
+    this.ballisticInstanced.instanceMatrix.needsUpdate = true;
+    if (this.ballisticInstanced.instanceColor) this.ballisticInstanced.instanceColor.needsUpdate = true;
   }
 
   public spawnRombie(
@@ -511,6 +677,16 @@ export class ObjectPools {
     chosen.attackHitApplied = false;
     chosen.targetBarricadeIndex = -1;
     chosen.targetDoorIndex = -1;
+    chosen.targetWindowIndex = -1;
+    chosen.targetRiotIndex = -1;
+    chosen.windowRipTimer = 0;
+    chosen.isVaultingWindow = false;
+    chosen.vaultTimer = 0;
+    chosen.vaultDuration = CONFIG.WINDOW_VAULT_DURATION_S;
+    chosen.vaultStartX = 0;
+    chosen.vaultStartZ = 0;
+    chosen.vaultEndX = 0;
+    chosen.vaultEndZ = 0;
     chosen.attackCooldown = 0;
     chosen.hitFlashTimer = 0;
     chosen.staggerTimer = 0;
@@ -527,6 +703,10 @@ export class ObjectPools {
     chosen.vz = 0;
     chosen.targetVx = 0;
     chosen.targetVz = 0;
+    chosen.stuckTimer = 0;
+    chosen.lastCheckX = x;
+    chosen.lastCheckZ = z;
+    chosen.unstuckCheckAccum = 0;
 
     chosen.rig.flashMaterial.color.setHex(chosen.rig.baseCoatColor);
     chosen.rig.flashMaterial.emissive.setHex(0x000000);
@@ -553,6 +733,11 @@ export class ObjectPools {
     entity.attackState = 'chase';
     entity.targetBarricadeIndex = -1;
     entity.targetDoorIndex = -1;
+    entity.targetWindowIndex = -1;
+    entity.targetRiotIndex = -1;
+    entity.windowRipTimer = 0;
+    entity.isVaultingWindow = false;
+    entity.vaultTimer = 0;
     if (popHead) {
       entity.headPopped = true;
       entity.rig.headGroup.visible = false;
@@ -566,8 +751,16 @@ export class ObjectPools {
     entity.isWindingUp = false;
     entity.attackState = 'chase';
     entity.targetBarricadeIndex = -1;
+    entity.targetDoorIndex = -1;
+    entity.targetWindowIndex = -1;
+    entity.targetRiotIndex = -1;
+    entity.windowRipTimer = 0;
+    entity.isVaultingWindow = false;
+    entity.vaultTimer = 0;
+    entity.rig.root.position.y = 0;
     entity.rig.root.visible = false;
     this.hitboxTargets[entity.index].active = false;
+    this.hitboxTargets[entity.index].y = 0;
     _scale.set(0, 0, 0);
     _mat4.compose(_pos.set(0, -100, 0), _shadowQuat, _scale);
     this.shadowInstanced.setMatrixAt(entity.index, _mat4);
@@ -705,7 +898,8 @@ export class ObjectPools {
     dt: number,
     doors: readonly ArmoryDoorState[],
     pierUnlocked: boolean,
-    onDetonate: (x: number, y: number, z: number) => void
+    onDetonate: (x: number, y: number, z: number) => void,
+    windows: readonly ArmoryWindowState[] = []
   ): void {
     for (let i = 0; i < this.grenades.length; i++) {
       const g = this.grenades[i];
@@ -721,14 +915,14 @@ export class ObjectPools {
 
       g.vy -= 18.5 * dt;
       const nextX = g.x + g.vx * dt;
-      if (pointBlockedByArena(nextX, g.y, g.z, 0.14, doors, pierUnlocked)) {
+      if (pointBlockedByArena(nextX, g.y, g.z, 0.14, doors, pierUnlocked, windows)) {
         g.vx *= -0.45;
       } else {
         g.x = nextX;
       }
 
       const nextZ = g.z + g.vz * dt;
-      if (pointBlockedByArena(g.x, g.y, nextZ, 0.14, doors, pierUnlocked)) {
+      if (pointBlockedByArena(g.x, g.y, nextZ, 0.14, doors, pierUnlocked, windows)) {
         g.vz *= -0.45;
       } else {
         g.z = nextZ;
@@ -845,7 +1039,8 @@ export class ObjectPools {
     dt: number,
     doors: readonly ArmoryDoorState[],
     pierUnlocked: boolean,
-    onImpact: (x: number, y: number, z: number) => void
+    onImpact: (x: number, y: number, z: number) => void,
+    windows: readonly ArmoryWindowState[] = []
   ): void {
     for (let i = 0; i < this.lavaProjectiles.length; i++) {
       const p = this.lavaProjectiles[i];
@@ -879,7 +1074,7 @@ export class ObjectPools {
           }
         }
       }
-      if (!hit && pointBlockedByArena(p.x, p.y, p.z, 0.18, doors, pierUnlocked)) {
+      if (!hit && pointBlockedByArena(p.x, p.y, p.z, 0.18, doors, pierUnlocked, windows)) {
         hit = true;
       }
 
@@ -960,6 +1155,191 @@ export class ObjectPools {
     }
   }
 
+  public spawnBallisticProjectile(
+    weaponId: WeaponId,
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    speed: number,
+    drop: number,
+    maxRange: number,
+    penetrationCount: number,
+    colorHex: number,
+    splashRadius = 0,
+    splashDamage = 0,
+    knockback = 0
+  ): void {
+    let idx = -1;
+    for (let i = 0; i < MAX_BALLISTIC_PROJECTILES; i++) {
+      if (!this.ballisticProjectiles[i].active) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      idx = this.ballisticCursor;
+      this.ballisticCursor = (this.ballisticCursor + 1) % MAX_BALLISTIC_PROJECTILES;
+    }
+
+    const slot = this.ballisticProjectiles[idx];
+    slot.active = true;
+    slot.weaponId = weaponId;
+    slot.x = ox;
+    slot.y = oy;
+    slot.z = oz;
+    slot.vx = dx * speed;
+    slot.vy = dy * speed;
+    slot.vz = dz * speed;
+    slot.drop = drop;
+    slot.distanceTraveled = 0;
+    slot.maxRange = maxRange;
+    slot.remainingPenetration = Math.max(1, penetrationCount);
+    slot.penetrationPassIndex = 0;
+    slot.colorHex = colorHex;
+    slot.splashRadius = splashRadius;
+    slot.splashDamage = splashDamage;
+    slot.knockback = knockback;
+    slot.hitIdCount = 0;
+
+    this.ballisticInstanced.setColorAt(idx, _color.setHex(colorHex));
+    if (this.ballisticInstanced.instanceColor) {
+      this.ballisticInstanced.instanceColor.needsUpdate = true;
+    }
+  }
+
+  public updateBallisticProjectiles(
+    dt: number,
+    doors: readonly ArmoryDoorState[],
+    barricades: readonly BarricadeBallisticTarget[],
+    pierUnlocked: boolean,
+    callbacks: BallisticHitCallbacks,
+    windows: readonly ArmoryWindowState[] = []
+  ): void {
+    let dirty = false;
+    for (let i = 0; i < MAX_BALLISTIC_PROJECTILES; i++) {
+      const p = this.ballisticProjectiles[i];
+      if (!p.active) continue;
+
+      p.vy -= p.drop * dt;
+      const stepX = p.vx * dt;
+      const stepY = p.vy * dt;
+      const stepZ = p.vz * dt;
+      const segLen = Math.hypot(stepX, stepY, stepZ);
+      if (segLen < 1e-5) continue;
+
+      const invLen = 1 / segLen;
+      const dirX = stepX * invLen;
+      const dirY = stepY * invLen;
+      const dirZ = stepZ * invLen;
+
+      _bOrigin.set(p.x, p.y, p.z);
+      _bDir.set(dirX, dirY, dirZ);
+
+      const remRange = Math.max(0.01, p.maxRange - p.distanceTraveled);
+      const maxSeg = Math.min(segLen, remRange);
+
+      let wallDist = raycastArenaObstacles(_bOrigin, _bDir, maxSeg, pierUnlocked, ARENA_OBSTACLES, _bWorldHit);
+      wallDist = raycastArmoryDoors(_bOrigin, _bDir, wallDist, doors, 2.6, 4.2, 1.05, 1.65, _bWorldHit);
+      wallDist = raycastArmoryWindows(_bOrigin, _bDir, wallDist, windows, 0.95, 2.15, 4.2, 0.2, _bWorldHit);
+      wallDist = raycastBarricades(_bOrigin, _bDir, wallDist, barricades, _bWorldHit);
+      const hitWorld = wallDist < maxSeg - 1e-4;
+
+      const maxHitsThisStep = Math.min(p.remainingPenetration, _bHitResults.length);
+      const hitCount = raycastRombiesPiercing(
+        _bOrigin,
+        _bDir,
+        this.hitboxTargets,
+        this.hitboxTargets.length,
+        wallDist,
+        maxHitsThisStep,
+        _bHitResults,
+        p.hitIds,
+        p.hitIdCount
+      );
+
+      let stopped = false;
+      let stopX = p.x + dirX * wallDist;
+      let stopY = p.y + dirY * wallDist;
+      let stopZ = p.z + dirZ * wallDist;
+      let primaryHitIndex = -1;
+
+      for (let h = 0; h < hitCount; h++) {
+        const hr = _bHitResults[h];
+        if (p.hitIdCount < p.hitIds.length) {
+          p.hitIds[p.hitIdCount++] = hr.targetId;
+        }
+        const totalDist = p.distanceTraveled + hr.distance;
+        callbacks.onRombieHit(
+          p.weaponId,
+          hr.targetIndex,
+          hr.zone,
+          hr.hitX,
+          hr.hitY,
+          hr.hitZ,
+          totalDist,
+          p.penetrationPassIndex,
+          dirX,
+          dirZ,
+          p.knockback
+        );
+        p.penetrationPassIndex += 1;
+        p.remainingPenetration -= 1;
+        primaryHitIndex = hr.targetIndex;
+        if (p.remainingPenetration <= 0) {
+          stopped = true;
+          stopX = hr.hitX;
+          stopY = hr.hitY;
+          stopZ = hr.hitZ;
+          break;
+        }
+      }
+
+      if (!stopped && hitWorld) {
+        stopped = true;
+        callbacks.onWorldHit(p.weaponId, stopX, stopY, stopZ, _bWorldHit.surface);
+      }
+
+      if (stopped && p.splashRadius > 0 && p.splashDamage > 0) {
+        callbacks.onSplash(
+          p.weaponId,
+          stopX,
+          stopY,
+          stopZ,
+          p.splashRadius,
+          p.splashDamage,
+          p.colorHex,
+          primaryHitIndex
+        );
+      }
+
+      p.distanceTraveled += stopped ? Math.hypot(stopX - p.x, stopY - p.y, stopZ - p.z) : maxSeg;
+      if (stopped || p.distanceTraveled >= p.maxRange) {
+        p.active = false;
+        _scale.set(0, 0, 0);
+        _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
+      } else {
+        p.x += dirX * maxSeg;
+        p.y += dirY * maxSeg;
+        p.z += dirZ * maxSeg;
+        const streakLen = p.weaponId === 'raygun' ? 0.65 : Math.min(3.8, Math.max(0.8, segLen * 0.85));
+        const width = p.weaponId === 'raygun' ? 1.85 : 0.72;
+        _quat.setFromUnitVectors(_pos.set(0, 0, 1), _bDir);
+        _pos.set(p.x - dirX * streakLen * 0.45, p.y - dirY * streakLen * 0.45, p.z - dirZ * streakLen * 0.45);
+        _scale.set(width, width, streakLen);
+        _mat4.compose(_pos, _quat, _scale);
+      }
+      this.ballisticInstanced.setMatrixAt(i, _mat4);
+      dirty = true;
+    }
+
+    if (dirty) {
+      this.ballisticInstanced.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   public updateEffects(dt: number): void {
     let tracerDirty = false;
     for (let i = 0; i < CONFIG.MAX_TRACERS; i++) {
@@ -1020,6 +1400,10 @@ export class ObjectPools {
       this.rombies[i].isDying = false;
       this.rombies[i].staggerTimer = 0;
       this.rombies[i].headPopped = false;
+      this.rombies[i].stuckTimer = 0;
+      this.rombies[i].lastCheckX = 0;
+      this.rombies[i].lastCheckZ = 0;
+      this.rombies[i].unstuckCheckAccum = 0;
       this.rombies[i].rig.headGroup.visible = true;
       this.rombies[i].rig.root.visible = false;
       this.hitboxTargets[i].active = false;
@@ -1057,16 +1441,26 @@ export class ObjectPools {
       this.lavaPools[i].active = false;
       this.lavaPools[i].mesh.visible = false;
     }
+    _scale.set(0, 0, 0);
+    _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
+    for (let i = 0; i < MAX_BALLISTIC_PROJECTILES; i++) {
+      this.ballisticProjectiles[i].active = false;
+      this.ballisticInstanced.setMatrixAt(i, _mat4);
+    }
+    this.ballisticInstanced.instanceMatrix.needsUpdate = true;
   }
 
   public dispose(): void {
     this.shadowInstanced.dispose();
     this.tracerInstanced.dispose();
     this.sparkInstanced.dispose();
+    this.ballisticInstanced.dispose();
     this.tracerGeo.dispose();
     this.tracerMat.dispose();
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
+    this.ballisticGeo.dispose();
+    this.ballisticMat.dispose();
     this.grenadeGeo.dispose();
     this.grenadeMat.dispose();
     this.claymoreGeo.dispose();

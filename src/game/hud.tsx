@@ -31,9 +31,13 @@ interface HudProps {
   onTouchFire: (held: boolean) => void;
   onTouchTapFire: () => void;
   onToggleAds: () => void;
+  onTouchSteady: (held: boolean) => void;
+  onToggleSniperAutoUnscope: () => void;
+  onToggleAutoSteadyScope: () => void;
   onTriggerJump: () => void;
   onTriggerReload: () => void;
   onTriggerInteract: () => void;
+  onTouchInteractHeld?: (held: boolean) => void;
   onThrowGrenade: () => void;
   onPlaceClaymore: () => void;
 }
@@ -75,9 +79,13 @@ export const GameHud: React.FC<HudProps> = ({
   onTouchFire,
   onTouchTapFire,
   onToggleAds,
+  onTouchSteady,
+  onToggleSniperAutoUnscope,
+  onToggleAutoSteadyScope,
   onTriggerJump,
   onTriggerReload,
   onTriggerInteract,
+  onTouchInteractHeld,
   onThrowGrenade,
   onPlaceClaymore,
 }) => {
@@ -446,8 +454,18 @@ export const GameHud: React.FC<HudProps> = ({
                     data-testid="touch-interact"
                     onPointerDown={(e) => {
                       e.stopPropagation();
+                      onTouchInteractHeld?.(true);
                       onTriggerInteract();
                     }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      onTouchInteractHeld?.(false);
+                    }}
+                    onPointerCancel={(e) => {
+                      e.stopPropagation();
+                      onTouchInteractHeld?.(false);
+                    }}
+                    onPointerLeave={() => onTouchInteractHeld?.(false)}
                     className={`pointer-events-auto mb-0.5 h-[32px] px-2.5 rounded-full border font-bold text-[10px] leading-none flex items-center gap-1.5 whitespace-nowrap shadow-[0_3px_10px_rgba(0,0,0,0.65)] ${
                       hud.interactAffordable
                         ? 'bg-[#0c1a28cc] border-[#f4be42] text-[#f4be42]'
@@ -458,6 +476,31 @@ export const GameHud: React.FC<HudProps> = ({
                     {hud.interactCost !== null && (
                       <span className="tabular-nums opacity-90">{hud.interactCost} D</span>
                     )}
+                  </button>
+                )}
+
+                {/* Mobile Hold-Breath button (only visible when Sniper is scoped) */}
+                {hud.activeWeapon === 'sniper' && hud.isAds && (
+                  <button
+                    type="button"
+                    data-testid="touch-steady"
+                    aria-label="Hold breath steady aim"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onTouchSteady(true);
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      onTouchSteady(false);
+                    }}
+                    onPointerCancel={(e) => {
+                      e.stopPropagation();
+                      onTouchSteady(false);
+                    }}
+                    onPointerLeave={() => onTouchSteady(false)}
+                    className="pointer-events-auto h-[32px] px-2.5 rounded-full border border-[#7cf8ff88] bg-[#0a1d2bcc] text-[#7cf8ff] text-[9px] font-black uppercase tracking-wider opacity-75 active:opacity-100 active:bg-[#1a3e54e6]"
+                  >
+                    STEADY
                   </button>
                 )}
 
@@ -579,6 +622,21 @@ export const GameHud: React.FC<HudProps> = ({
                   className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#7a1622d9] border border-[#d4a442] text-[10px] font-black uppercase tracking-wider text-[#f4be42]"
                 >
                   <span>Iron Kraken ({hud.maxHp} HP)</span>
+                </div>
+              )}
+              {hud.mercenaryHired && (
+                <div
+                  data-testid="mercenary-badge"
+                  className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#11263ad9] border border-[#7cf8ff88] text-[10px] font-black uppercase tracking-wider text-[#7cf8ff]"
+                >
+                  <span>
+                    Merc:{' '}
+                    {hud.mercenaryMode === 'sniper'
+                      ? 'Sniper Overwatch'
+                      : hud.mercenaryMode === 'repair'
+                      ? 'Repairing Window'
+                      : 'Armory Guard'}
+                  </span>
                 </div>
               )}
             </div>
@@ -759,21 +817,7 @@ export const GameHud: React.FC<HudProps> = ({
             <div className="fixed bottom-2 left-1/2 -translate-x-1/2 z-10 bg-[#09121c73] border border-[#d4a44233] px-3 py-1 rounded-full shadow">
               <div className="flex items-center gap-2">
                 <span className="text-[9px] font-bold uppercase tracking-wider text-[#d4a442]">
-                  {hud.activeWeapon === 'smg'
-                    ? 'SMG'
-                    : hud.activeWeapon === 'rifle'
-                    ? 'RIFLE'
-                    : hud.activeWeapon === 'shotgun'
-                    ? 'SHOTGUN'
-                    : hud.activeWeapon === 'sniper'
-                    ? 'SNIPER'
-                    : hud.activeWeapon === 'raygun'
-                    ? 'RAY GUN'
-                    : hud.activeWeapon === 'lavalauncher'
-                    ? 'MORTAR'
-                    : hud.activeWeapon === 'chaingun'
-                    ? 'CHAINGUN'
-                    : 'FLINT'}
+                  {activeSpec.shortName}
                 </span>
                 <div className="flex items-baseline gap-0.5 tabular-nums">
                   <span
@@ -1043,6 +1087,38 @@ export const GameHud: React.FC<HudProps> = ({
                   />
                 </div>
 
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                  <span>Sniper Auto-Unscope</span>
+                  <button
+                    type="button"
+                    data-testid="toggle-sniper-unscope"
+                    onClick={onToggleSniperAutoUnscope}
+                    className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer ${
+                      hud.sniperAutoUnscope
+                        ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
+                        : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+                    }`}
+                  >
+                    {hud.sniperAutoUnscope ? 'On' : 'Off'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                  <span>Auto-Steady Scope</span>
+                  <button
+                    type="button"
+                    data-testid="toggle-auto-steady"
+                    onClick={onToggleAutoSteadyScope}
+                    className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer ${
+                      hud.autoSteadyScope
+                        ? 'bg-[#7cf8ff33] border-[#7cf8ff] text-[#7cf8ff]'
+                        : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+                    }`}
+                  >
+                    {hud.autoSteadyScope ? 'On' : 'Off'}
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   data-testid="pause-fullscreen-btn"
@@ -1148,6 +1224,68 @@ export const GameHud: React.FC<HudProps> = ({
         ))}
       </div>
 
+      {/* Zero-GC Full-Screen Sniper Scope Overlay (crossfaded imperatively from engine.ts) */}
+      <div
+        id="sniper-scope-overlay"
+        data-testid="sniper-scope-overlay"
+        className="sniper-scope-overlay"
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'flex' : 'none' }}
+      >
+        <div className="sniper-scope-vignette" />
+        <svg
+          id="sniper-scope-reticle"
+          className="sniper-scope-reticle"
+          viewBox="0 0 400 400"
+          fill="none"
+        >
+          {/* Outer machined brass/steel scope lens ring */}
+          <circle cx="200" cy="200" r="192" stroke="#0b1117" strokeWidth="14" />
+          <circle cx="200" cy="200" r="185" stroke="rgba(124, 248, 255, 0.24)" strokeWidth="1.2" />
+
+          {/* Heavy outer stadia posts */}
+          <line x1="14" y1="200" x2="112" y2="200" stroke="#05080d" strokeWidth="3.2" />
+          <line x1="288" y1="200" x2="386" y2="200" stroke="#05080d" strokeWidth="3.2" />
+          <line x1="200" y1="288" x2="200" y2="386" stroke="#05080d" strokeWidth="3.2" />
+          <line x1="200" y1="14" x2="200" y2="112" stroke="#05080d" strokeWidth="2.4" />
+
+          {/* Fine center hairline cross */}
+          <line x1="112" y1="200" x2="288" y2="200" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
+          <line x1="200" y1="112" x2="200" y2="288" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
+
+          {/* Mildot rangefinder hash marks (horizontal & vertical) */}
+          <circle cx="136" cy="200" r="1.9" fill="#070b10" />
+          <circle cx="158" cy="200" r="1.9" fill="#070b10" />
+          <circle cx="180" cy="200" r="1.7" fill="#070b10" />
+          <circle cx="220" cy="200" r="1.7" fill="#070b10" />
+          <circle cx="242" cy="200" r="1.9" fill="#070b10" />
+          <circle cx="264" cy="200" r="1.9" fill="#070b10" />
+
+          <circle cx="200" cy="136" r="1.9" fill="#070b10" />
+          <circle cx="200" cy="158" r="1.9" fill="#070b10" />
+          <circle cx="200" cy="180" r="1.7" fill="#070b10" />
+          <circle cx="200" cy="220" r="1.7" fill="#070b10" />
+          <circle cx="200" cy="242" r="1.9" fill="#070b10" />
+          <circle cx="200" cy="264" r="1.9" fill="#070b10" />
+
+          {/* Ballistic drop stadia bars on lower post */}
+          <line x1="191" y1="228" x2="209" y2="228" stroke="#070b10" strokeWidth="1.2" />
+          <line x1="187" y1="252" x2="213" y2="252" stroke="#070b10" strokeWidth="1.2" />
+
+          {/* Crisp illuminated center targeting dot */}
+          <circle cx="200" cy="200" r="2.1" fill="#7cf8ff" opacity="0.92" />
+        </svg>
+
+        <div id="scope-breath-hud" className="scope-breath-hud">
+          <span id="scope-breath-label" className="scope-breath-label">
+            [SHIFT] HOLD BREATH
+          </span>
+          <div className="scope-breath-track">
+            <div id="scope-breath-fill" className="scope-breath-fill" />
+          </div>
+        </div>
+      </div>
+
       {/* Imperative Directional Crimson Damage Arcs (4 reusable rotating crescents around reticle) */}
       <div
         id="damage-indicator-layer"
@@ -1166,6 +1304,19 @@ export const GameHud: React.FC<HudProps> = ({
               />
             </svg>
           </div>
+        ))}
+      </div>
+
+      {/* Pooled "+10" Hit Point Markers directly above center crosshair (10 reusable spans, zero GC) */}
+      <div
+        id="reticle-hit-points"
+        data-testid="reticle-hit-points"
+        className="reticle-hit-points"
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'block' : 'none' }}
+      >
+        {Array.from({ length: 10 }).map((_, idx) => (
+          <span key={idx} className="reticle-point-slot" />
         ))}
       </div>
 

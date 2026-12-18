@@ -1,0 +1,296 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  ALL_WEAPONS,
+  calculateBallisticDamage,
+  calculateDamageFalloff,
+  calculateWeaponSpreadDeg,
+  createHoldBreathState,
+  getPackAPunchedSpec,
+  HOLD_BREATH_COOLDOWN_S,
+  HOLD_BREATH_MAX_S,
+  stepHoldBreath,
+  WEAPONS,
+} from './weapons';
+import {
+  BarricadeBallisticTarget,
+  createHitResult,
+  createWorldHitResult,
+  HitboxTarget,
+  raycastBarricades,
+  raycastRombies,
+  raycastRombiesPiercing,
+  sampleSpreadDirection,
+} from './hitboxes';
+import {
+  createInitialGameState,
+  startWeaponReload,
+  stepWeaponReload,
+  tryCancelWeaponReload,
+} from './state';
+import { DEFAULT_WEAPON_ATTACH_POINTS } from './assets';
+
+function makeTarget(id: number, x: number, z: number, scale = 1): HitboxTarget {
+  return {
+    id,
+    active: true,
+    x,
+    y: 0,
+    z,
+    scale,
+  };
+}
+
+test('Unified WeaponSpec table covers all 9 weapons and getPackAPunchedSpec scales cleanly without mutating base', () => {
+  assert.equal(ALL_WEAPONS.length, 9);
+  for (const id of ALL_WEAPONS) {
+    const spec = WEAPONS[id];
+    assert.ok(spec, `missing spec for ${id}`);
+    assert.ok(spec.damage > 0);
+    assert.ok(spec.rpm > 0);
+    assert.ok(spec.magSize > 0);
+    assert.ok(spec.adsFov > 0 && spec.adsFov < 75);
+    assert.ok(spec.reloadCancelRatio > 0.4 && spec.reloadCancelRatio < 0.95);
+    assert.ok(spec.reloadEmptyTimeS >= spec.reloadTimeS);
+    assert.ok(spec.falloffEndM > spec.falloffStartM);
+
+    const pap = getPackAPunchedSpec(spec);
+    assert.equal(pap.isPackAPunched, true);
+    assert.ok(pap.damage > spec.damage, `PaP damage should exceed base for ${id}`);
+    assert.ok(pap.magSize > spec.magSize, `PaP magSize should exceed base for ${id}`);
+    assert.ok(pap.reloadTimeS < spec.reloadTimeS, `PaP reload should be faster for ${id}`);
+    assert.equal(spec.isPackAPunched, undefined, 'base spec must remain unmutated');
+  }
+});
+
+test('Distance damage falloff interpolates smoothly and clamps at minDamageMult', () => {
+  const sg = WEAPONS.shotgun;
+  assert.equal(calculateDamageFalloff(sg, 0), 1.0);
+  assert.equal(calculateDamageFalloff(sg, sg.falloffStartM), 1.0);
+
+  const midDist = (sg.falloffStartM + sg.falloffEndM) * 0.5;
+  const midExpected = 1 - 0.5 * (1 - sg.minDamageMult);
+  assert.ok(Math.abs(calculateDamageFalloff(sg, midDist) - midExpected) < 1e-6);
+
+  assert.equal(calculateDamageFalloff(sg, sg.falloffEndM), sg.minDamageMult);
+  assert.equal(calculateDamageFalloff(sg, 99), sg.minDamageMult);
+
+  // Shotgun close vs far body damage
+  const closeBody = calculateBallisticDamage(sg, 'body', 4.0, 0);
+  const farBody = calculateBallisticDamage(sg, 'body', 20.0, 0);
+  assert.equal(closeBody, sg.damage);
+  assert.ok(farBody < closeBody * 0.35, `expected sharp shotgun falloff, got ${farBody} vs ${closeBody}`);
+});
+
+test('Analytical hitboxes enforce Head > Torso (1.0x) > Limbs (0.75x) priority and limb multipliers', () => {
+  const targets = [makeTarget(0, 0, -6)];
+  const origin = new THREE.Vector3(0, 0, 0);
+  const dir = new THREE.Vector3(0, 0, -1);
+  const out = createHitResult();
+
+  // Head hit (y = 1.66)
+  origin.set(0, 1.66, 0);
+  assert.equal(raycastRombies(origin, dir, targets, 1, 50, out), true);
+  assert.equal(out.zone, 'head');
+
+  // Torso hit (y = 1.08)
+  origin.set(0, 1.08, 0);
+  assert.equal(raycastRombies(origin, dir, targets, 1, 50, out), true);
+  assert.equal(out.zone, 'body');
+
+  // Leg limb hit (y = 0.35)
+  origin.set(0, 0.35, 0);
+  assert.equal(raycastRombies(origin, dir, targets, 1, 50, out), true);
+  assert.equal(out.zone, 'limb');
+
+  // Lateral arm grazing hit (x = 0.44, y = 1.15)
+  origin.set(0.44, 1.15, 0);
+  assert.equal(raycastRombies(origin, dir, targets, 1, 50, out), true);
+  assert.equal(out.zone, 'limb');
+
+  // Verify limb multiplier (0.75x) vs torso (1.0x) vs headshot (2.5x) on Assault Rifle
+  const rifle = WEAPONS.rifle;
+  const headDmg = calculateBallisticDamage(rifle, 'head', 10, 0);
+  const bodyDmg = calculateBallisticDamage(rifle, 'body', 10, 0);
+  const limbDmg = calculateBallisticDamage(rifle, 'limb', 10, 0);
+  assert.equal(bodyDmg, rifle.damage);
+  assert.equal(headDmg, Math.round(rifle.damage * rifle.headshotMult));
+  assert.equal(limbDmg, Math.round(rifle.damage * rifle.limbMult));
+  assert.ok(headDmg > bodyDmg && bodyDmg > limbDmg);
+});
+
+test('Sniper 3-target collateral penetration hits targets in order with 100% -> 80% -> 60% damage falloff', () => {
+  const sniper = WEAPONS.sniper;
+  assert.equal(sniper.penetrationCount, 3);
+  assert.deepEqual(sniper.penetrationFalloff, [1.0, 0.8, 0.6]);
+
+  const targets = [
+    makeTarget(0, 0, -14),
+    makeTarget(1, 0, -8),
+    makeTarget(2, 0, -11),
+    makeTarget(3, 0, -18),
+  ];
+  const origin = new THREE.Vector3(0, 1.1, 0);
+  const dir = new THREE.Vector3(0, 0, -1);
+  const results = [createHitResult(), createHitResult(), createHitResult()];
+
+  const hitCount = raycastRombiesPiercing(origin, dir, targets, targets.length, 60, 3, results);
+  assert.equal(hitCount, 3);
+  assert.equal(results[0].targetIndex, 1); // -8m
+  assert.equal(results[1].targetIndex, 2); // -11m
+  assert.equal(results[2].targetIndex, 0); // -14m
+
+  const dmg0 = calculateBallisticDamage(sniper, 'body', results[0].distance, 0);
+  const dmg1 = calculateBallisticDamage(sniper, 'body', results[1].distance, 1);
+  const dmg2 = calculateBallisticDamage(sniper, 'body', results[2].distance, 2);
+  assert.equal(dmg0, 135);
+  assert.equal(dmg1, Math.round(135 * 0.8));
+  assert.equal(dmg2, Math.round(135 * 0.6));
+});
+
+test('Shotgun 8-pellet spread cone samples center + evenly spaced outer ring without allocations', () => {
+  const baseDir = new THREE.Vector3(0, 0, -1);
+  const outDir = new THREE.Vector3();
+  const halfAngle = (4.5 * Math.PI) / 180;
+
+  let centerOffset = 0;
+  let outerMinAngle = Infinity;
+  let outerMaxAngle = 0;
+
+  for (let p = 0; p < 8; p++) {
+    sampleSpreadDirection(baseDir, halfAngle, p, 8, outDir);
+    assert.ok(Math.abs(outDir.length() - 1) < 1e-5, 'spread vector must be unit length');
+    const angle = Math.acos(Math.max(-1, Math.min(1, baseDir.dot(outDir))));
+    if (p === 0) {
+      centerOffset = angle;
+    } else {
+      if (angle < outerMinAngle) outerMinAngle = angle;
+      if (angle > outerMaxAngle) outerMaxAngle = angle;
+    }
+  }
+  assert.ok(centerOffset <= halfAngle * 0.3, 'center pellet should cluster near aim point');
+  assert.ok(outerMinAngle >= halfAngle * 0.45 && outerMaxAngle <= halfAngle * 1.01);
+});
+
+test('Barricade raycast blocks solid sandbag base & posts while letting bullets pass cleanly through embrasure cutouts', () => {
+  const mockSlot: BarricadeBallisticTarget = {
+    active: true,
+    x: 0,
+    z: -5,
+    cosYaw: 1,
+    sinYaw: 0,
+    hp: 25,
+  };
+
+  const dir = new THREE.Vector3(0, 0, -1);
+  const worldHit = createWorldHitResult();
+
+  // Shot through left embrasure cutout (local x = -0.50, y = 0.95) passes straight through
+  const dLeftWin = raycastBarricades(new THREE.Vector3(-0.5, 0.95, 0), dir, 40, [mockSlot], worldHit);
+  assert.equal(dLeftWin, 40);
+
+  // Shot through right embrasure cutout (local x = +0.50, y = 0.95) passes straight through
+  const dRightWin = raycastBarricades(new THREE.Vector3(0.5, 0.95, 0), dir, 40, [mockSlot], worldHit);
+  assert.equal(dRightWin, 40);
+
+  // Shot into lower solid sandbag wall (x = 0, y = 0.45) is blocked cleanly
+  const dLow = raycastBarricades(new THREE.Vector3(0, 0.45, 0), dir, 40, [mockSlot], worldHit);
+  assert.ok(dLow < 5.1 && dLow > 4.2, `expected barricade hit ~4.76m, got ${dLow}`);
+
+  // Shot into center sandbag merlon pillar (x = 0, y = 0.95) is blocked cleanly
+  const dCenterPost = raycastBarricades(new THREE.Vector3(0, 0.95, 0), dir, 40, [mockSlot], worldHit);
+  assert.ok(dCenterPost < 5.1 && dCenterPost > 4.2);
+});
+
+test('CoD reload-cancel seats magazine at reloadCancelRatio and uses longer empty reload duration when mag is 0', () => {
+  const state = createInitialGameState();
+  state.ownedWeapons.push('rifle');
+  state.activeWeapon = 'rifle';
+  const rifle = WEAPONS.rifle;
+
+  // 1. Tactical reload (non-empty mag) canceled BEFORE reloadCancelRatio -> keeps old mag count
+  state.weaponAmmo.rifle.mag = 10;
+  state.weaponAmmo.rifle.reserve = 120;
+  assert.equal(startWeaponReload(state), true);
+  assert.equal(state.reloadDuration, rifle.reloadTimeS);
+  const preCancelStep = stepWeaponReload(state, rifle.reloadTimeS * (rifle.reloadCancelRatio - 0.15));
+  assert.equal(preCancelStep, 'none');
+  assert.equal(tryCancelWeaponReload(state), true);
+  assert.equal(state.isReloading, false);
+  assert.equal(state.weaponAmmo.rifle.mag, 10);
+  assert.equal(state.weaponAmmo.rifle.reserve, 120);
+
+  // 2. Empty reload uses reloadEmptyTimeS and canceling AFTER reloadCancelRatio keeps full refilled mag!
+  state.weaponAmmo.rifle.mag = 0;
+  state.weaponAmmo.rifle.reserve = 120;
+  assert.equal(startWeaponReload(state), true);
+  assert.equal(state.reloadDuration, rifle.reloadEmptyTimeS);
+  assert.ok(rifle.reloadEmptyTimeS > rifle.reloadTimeS);
+
+  const seatStep = stepWeaponReload(state, rifle.reloadEmptyTimeS * (rifle.reloadCancelRatio + 0.05));
+  assert.equal(seatStep, 'seated');
+  assert.equal(state.weaponAmmo.rifle.mag, rifle.magSize);
+  assert.equal(state.weaponAmmo.rifle.reserve, 120 - rifle.magSize);
+
+  // Sprint/swap reload cancel skips tail animation while preserving the seated full magazine
+  assert.equal(tryCancelWeaponReload(state), true);
+  assert.equal(state.isReloading, false);
+  assert.equal(state.weaponAmmo.rifle.mag, rifle.magSize);
+  assert.equal(state.weaponAmmo.rifle.reserve, 120 - rifle.magSize);
+});
+
+test('Spread/bloom bounds and Sniper Hold-Breath stamina drain & recharge cooldown behave deterministically', () => {
+  const rifle = WEAPONS.rifle;
+  const adsStanding = calculateWeaponSpreadDeg(rifle, 1, 0, 0, false, false);
+  const hipStanding = calculateWeaponSpreadDeg(rifle, 0, 0, 0, false, false);
+  const hipMovingBloom = calculateWeaponSpreadDeg(rifle, 0, rifle.maxBloomDeg, 1, true, true);
+  assert.equal(adsStanding, rifle.adsSpreadDeg);
+  assert.ok(hipStanding > adsStanding);
+  assert.ok(hipMovingBloom > hipStanding);
+
+  // Hold-Breath drains over HOLD_BREATH_MAX_S (3.5s) then enters HOLD_BREATH_COOLDOWN_S (2.8s)
+  const hb = createHoldBreathState();
+  assert.equal(hb.stamina, HOLD_BREATH_MAX_S);
+
+  const r1 = stepHoldBreath(hb, 0.05, true, true);
+  assert.equal(r1.startedHold, true);
+  assert.ok(hb.steadyFactor > 0);
+
+  let exhaustedSeen = false;
+  for (let i = 0; i < 80; i++) {
+    const res = stepHoldBreath(hb, 0.05, true, true);
+    if (res.exhausted) {
+      exhaustedSeen = true;
+      break;
+    }
+  }
+  assert.equal(exhaustedSeen, true);
+  assert.equal(hb.stamina, 0);
+  assert.ok(Math.abs(hb.cooldown - HOLD_BREATH_COOLDOWN_S) < 0.06);
+
+  // Cannot re-engage during cooldown
+  const duringCd = stepHoldBreath(hb, 0.05, true, true);
+  assert.equal(duringCd.startedHold, false);
+  assert.equal(hb.isHolding, false);
+});
+
+test('Standardized GLB WeaponAttachPoints exist for all 9 weapons with muzzle, ejectPort, opticMount, foregrip, and hand IK', () => {
+  for (const id of ALL_WEAPONS) {
+    const ap = DEFAULT_WEAPON_ATTACH_POINTS[id];
+    assert.ok(ap.muzzle instanceof THREE.Vector3);
+    assert.ok(ap.ejectPort instanceof THREE.Vector3);
+    assert.ok(ap.opticMount instanceof THREE.Vector3);
+    assert.ok(ap.foregrip instanceof THREE.Vector3);
+    assert.ok(ap.leftHandIK instanceof THREE.Vector3);
+    assert.ok(ap.rightHandIK instanceof THREE.Vector3);
+    assert.ok(ap.muzzle.z < 0);
+    // Verify ADS vertical alignment aligns closely with opticMount height (except canted chaingun)
+    if (id !== 'chaingun') {
+      assert.ok(
+        Math.abs(ap.adsPos[1] + ap.opticMount.y) < 0.015,
+        `${id} adsPos[1] (${ap.adsPos[1]}) should align with -opticMount.y (${-ap.opticMount.y})`
+      );
+    }
+  }
+});

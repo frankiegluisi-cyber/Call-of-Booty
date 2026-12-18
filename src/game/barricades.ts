@@ -1,4 +1,15 @@
 import * as THREE from 'three';
+import {
+  BarricadeTurretState,
+  syncTurretMuzzleWorld,
+  TURRET_BARREL_RECOIL_RECOVERY,
+  TURRET_MAX_LOCAL_YAW,
+  TURRET_MUZZLE_LOCAL_Y,
+  TURRET_MUZZLE_LOCAL_Z,
+  TURRET_PIVOT_LOCAL_Y,
+  TURRET_PIVOT_LOCAL_Z,
+  TURRET_YAW_DAMP_SPEED,
+} from './turret';
 
 export interface CircleZone {
   x: number;
@@ -33,6 +44,7 @@ export interface BarricadeInstance {
   hpBarFill: THREE.Mesh;
   hpBarFillMat: THREE.MeshBasicMaterial;
   lastHpRatio: number;
+  turret: BarricadeTurretState;
 }
 
 export const BARRICADE_CONFIG = {
@@ -159,6 +171,42 @@ function buildSandbagTierGeometries(): {
   return { baseGeo, midGeo, topGeo };
 }
 
+function buildTurretGeometries(): {
+  turretBaseGeo: THREE.BufferGeometry;
+  turretHeadGeo: THREE.BufferGeometry;
+  turretBarrelGeo: THREE.BufferGeometry;
+} {
+  // Clamp base anchored strictly on front center solid lip (x = 0, y = 0.66m, z = -0.20..-0.36)
+  // Width 0.22m stays strictly inside the 0.46m center pillar so both viewports remain 100% open.
+  const turretBaseGeo = mergeBoxSpecs([
+    // Saddle clamp spanning front solid sandbag lip
+    { w: 0.22, h: 0.055, d: 0.16, x: 0, y: 0.665, z: -0.25, shade: 0.85 },
+    // Front angled brace lip
+    { w: 0.18, h: 0.045, d: 0.08, x: 0, y: 0.635, z: -0.31, shade: 0.78 },
+    // Low-profile swivel pedestal centered at pivot (0, 0.76, -0.29)
+    { w: 0.13, h: 0.06, d: 0.13, x: 0, y: 0.715, z: TURRET_PIVOT_LOCAL_Z, shade: 0.96 },
+  ]);
+
+  // Rotating armored yaw housing relative to turretHeadGroup origin (0, 0.76, -0.29)
+  const turretHeadGeo = mergeBoxSpecs([
+    { w: 0.18, h: 0.095, d: 0.17, x: 0, y: 0, z: 0, shade: 0.95 },
+    // Compact brass top feed plate accent
+    { w: 0.12, h: 0.03, d: 0.11, x: 0, y: 0.06, z: 0.01, shade: 1.12 },
+    // Side trunnion cheeks
+    { w: 0.22, h: 0.05, d: 0.075, x: 0, y: 0.005, z: -0.02, shade: 0.84 },
+  ]);
+
+  // Twin low-poly barrels + perforated muzzle collar relative to turretHeadGroup (fires along -Z)
+  const turretBarrelGeo = mergeBoxSpecs([
+    { w: 0.105, h: 0.05, d: 0.085, x: 0, y: TURRET_MUZZLE_LOCAL_Y, z: -0.11, shade: 0.92 },
+    { w: 0.028, h: 0.028, d: 0.2, x: -0.032, y: TURRET_MUZZLE_LOCAL_Y, z: -0.18, shade: 1.0 },
+    { w: 0.028, h: 0.028, d: 0.2, x: 0.032, y: TURRET_MUZZLE_LOCAL_Y, z: -0.18, shade: 1.0 },
+    { w: 0.096, h: 0.044, d: 0.032, x: 0, y: TURRET_MUZZLE_LOCAL_Y, z: -0.255, shade: 1.08 },
+  ]);
+
+  return { turretBaseGeo, turretHeadGeo, turretBarrelGeo };
+}
+
 export class BarricadeSystem {
   public readonly pool: BarricadeInstance[] = [];
   private readonly scene: THREE.Scene;
@@ -168,6 +216,12 @@ export class BarricadeSystem {
   private readonly baseGeo: THREE.BufferGeometry;
   private readonly midGeo: THREE.BufferGeometry;
   private readonly topGeo: THREE.BufferGeometry;
+  private readonly turretBaseGeo: THREE.BufferGeometry;
+  private readonly turretHeadGeo: THREE.BufferGeometry;
+  private readonly turretBarrelGeo: THREE.BufferGeometry;
+  private readonly turretBaseMat: THREE.MeshLambertMaterial;
+  private readonly turretHeadMat: THREE.MeshLambertMaterial;
+  private readonly turretBarrelMat: THREE.MeshLambertMaterial;
   private readonly hpBgGeo: THREE.PlaneGeometry;
   private readonly hpFillGeo: THREE.PlaneGeometry;
   private readonly hpBgMat: THREE.MeshBasicMaterial;
@@ -196,6 +250,27 @@ export class BarricadeSystem {
     this.midGeo = geos.midGeo;
     this.topGeo = geos.topGeo;
 
+    const turretGeos = buildTurretGeometries();
+    this.turretBaseGeo = turretGeos.turretBaseGeo;
+    this.turretHeadGeo = turretGeos.turretHeadGeo;
+    this.turretBarrelGeo = turretGeos.turretBarrelGeo;
+
+    this.turretBaseMat = new THREE.MeshLambertMaterial({
+      color: 0x3a434e,
+      flatShading: true,
+      vertexColors: true,
+    });
+    this.turretHeadMat = new THREE.MeshLambertMaterial({
+      color: 0xb68a3e,
+      flatShading: true,
+      vertexColors: true,
+    });
+    this.turretBarrelMat = new THREE.MeshLambertMaterial({
+      color: 0x252c34,
+      flatShading: true,
+      vertexColors: true,
+    });
+
     // Shared billboard health bar geometries
     this.hpBgGeo = new THREE.PlaneGeometry(
       BARRICADE_CONFIG.hpBarWidth + 0.06,
@@ -215,7 +290,7 @@ export class BarricadeSystem {
       depthTest: false,
     });
 
-    // Hologram preview setup
+    // Hologram preview setup (includes translucent turret silhouette on front center lip)
     this.previewMat = new THREE.MeshBasicMaterial({
       color: this.validHologramHex,
       transparent: true,
@@ -226,7 +301,12 @@ export class BarricadeSystem {
     const pBase = new THREE.Mesh(this.baseGeo, this.previewMat);
     const pMid = new THREE.Mesh(this.midGeo, this.previewMat);
     const pTop = new THREE.Mesh(this.topGeo, this.previewMat);
-    this.previewGroup.add(pBase, pMid, pTop);
+    const pTurretBase = new THREE.Mesh(this.turretBaseGeo, this.previewMat);
+    const pTurretHead = new THREE.Mesh(this.turretHeadGeo, this.previewMat);
+    pTurretHead.position.set(0, TURRET_PIVOT_LOCAL_Y, TURRET_PIVOT_LOCAL_Z);
+    const pTurretBarrel = new THREE.Mesh(this.turretBarrelGeo, this.previewMat);
+    pTurretBarrel.position.set(0, TURRET_PIVOT_LOCAL_Y, TURRET_PIVOT_LOCAL_Z);
+    this.previewGroup.add(pBase, pMid, pTop, pTurretBase, pTurretHead, pTurretBarrel);
     this.previewGroup.visible = false;
     this.previewGroup.name = 'BarricadePreview';
     this.scene.add(this.previewGroup);
@@ -246,6 +326,25 @@ export class BarricadeSystem {
       const midTier = new THREE.Mesh(this.midGeo, bagMat);
       const topTier = new THREE.Mesh(this.topGeo, bagMat);
       root.add(baseTier, midTier, topTier);
+
+      // Compact front-center auto-turret assembly (clear of both viewport cutouts)
+      const mountMesh = new THREE.Mesh(this.turretBaseGeo, this.turretBaseMat);
+      mountMesh.visible = false;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, TURRET_PIVOT_LOCAL_Y, TURRET_PIVOT_LOCAL_Z);
+      headGroup.visible = false;
+      const headMesh = new THREE.Mesh(this.turretHeadGeo, this.turretHeadMat);
+      headGroup.add(headMesh);
+
+      const barrelGroup = new THREE.Group();
+      const barrelMesh = new THREE.Mesh(this.turretBarrelGeo, this.turretBarrelMat);
+      const muzzleAnchor = new THREE.Object3D();
+      muzzleAnchor.name = 'TurretMuzzleAnchor';
+      muzzleAnchor.position.set(0, TURRET_MUZZLE_LOCAL_Y, TURRET_MUZZLE_LOCAL_Z);
+      barrelGroup.add(barrelMesh, muzzleAnchor);
+      headGroup.add(barrelGroup);
+
+      root.add(mountMesh, headGroup);
 
       // Miniature floating health bar (HIDDEN at full 25/25 HP)
       const hpBarGroup = new THREE.Group();
@@ -288,6 +387,21 @@ export class BarricadeSystem {
         hpBarFill,
         hpBarFillMat,
         lastHpRatio: 1,
+        turret: {
+          active: false,
+          mountMesh,
+          headGroup,
+          barrelGroup,
+          muzzleAnchor,
+          currentYaw: 0,
+          targetYaw: 0,
+          recoilOffset: 0,
+          fireCooldown: 0,
+          targetRombieIndex: -1,
+          muzzleWorldX: 0,
+          muzzleWorldY: TURRET_PIVOT_LOCAL_Y + TURRET_MUZZLE_LOCAL_Y,
+          muzzleWorldZ: 0,
+        },
       });
     }
   }
@@ -386,8 +500,10 @@ export class BarricadeSystem {
       );
     }
 
-    // 2. Hit flash decay + billboard damaged health bars toward camera
+    // 2. Hit flash decay, turret head rotation & barrel kickback recovery, and billboard bars
     const camQuat = camera.quaternion;
+    const turretYawAlpha = 1 - Math.exp(-TURRET_YAW_DAMP_SPEED * clampedDt);
+    const turretRecoilDecay = Math.exp(-TURRET_BARREL_RECOIL_RECOVERY * clampedDt);
     for (let i = 0; i < this.pool.length; i++) {
       const b = this.pool[i];
       if (!b.active) continue;
@@ -398,6 +514,33 @@ export class BarricadeSystem {
           b.hitFlashTimer = 0;
           this.applyWearVisuals(b, true);
         }
+      }
+
+      if (b.turret.active) {
+        const clampedTarget = Math.max(
+          -TURRET_MAX_LOCAL_YAW,
+          Math.min(TURRET_MAX_LOCAL_YAW, b.turret.targetYaw)
+        );
+        b.turret.currentYaw += (clampedTarget - b.turret.currentYaw) * turretYawAlpha;
+        b.turret.headGroup.rotation.y = b.turret.currentYaw;
+
+        if (b.turret.recoilOffset > 0.0005) {
+          b.turret.recoilOffset *= turretRecoilDecay;
+          if (b.turret.recoilOffset <= 0.0005) b.turret.recoilOffset = 0;
+          b.turret.barrelGroup.position.z = b.turret.recoilOffset;
+        } else if (b.turret.barrelGroup.position.z !== 0) {
+          b.turret.barrelGroup.position.z = 0;
+        }
+
+        syncTurretMuzzleWorld(
+          b.x,
+          b.z,
+          b.cosYaw,
+          b.sinYaw,
+          b.yaw,
+          b.root.scale.y,
+          b.turret
+        );
       }
 
       if (b.hpBarGroup.visible) {
@@ -495,6 +638,19 @@ export class BarricadeSystem {
       b.hpBarFill.scale.x = 1;
       b.hpBarFillMat.color.setHex(0x4caf50);
 
+      // Activate and reset attached front-center auto-turret
+      b.turret.active = true;
+      b.turret.currentYaw = 0;
+      b.turret.targetYaw = 0;
+      b.turret.recoilOffset = 0;
+      b.turret.fireCooldown = 0.15;
+      b.turret.targetRombieIndex = -1;
+      b.turret.mountMesh.visible = true;
+      b.turret.headGroup.visible = true;
+      b.turret.headGroup.rotation.y = 0;
+      b.turret.barrelGroup.position.z = 0;
+      syncTurretMuzzleWorld(x, z, b.cosYaw, b.sinYaw, yaw, 1.0, b.turret);
+
       return b;
     }
     return null;
@@ -564,6 +720,12 @@ export class BarricadeSystem {
     b.hp = 0;
     b.root.visible = false;
     b.hpBarGroup.visible = false;
+    b.turret.active = false;
+    b.turret.targetRombieIndex = -1;
+    b.turret.recoilOffset = 0;
+    b.turret.fireCooldown = 0;
+    b.turret.mountMesh.visible = false;
+    b.turret.headGroup.visible = false;
   }
 
   /**
@@ -666,6 +828,12 @@ export class BarricadeSystem {
     this.baseGeo.dispose();
     this.midGeo.dispose();
     this.topGeo.dispose();
+    this.turretBaseGeo.dispose();
+    this.turretHeadGeo.dispose();
+    this.turretBarrelGeo.dispose();
+    this.turretBaseMat.dispose();
+    this.turretHeadMat.dispose();
+    this.turretBarrelMat.dispose();
     this.hpBgGeo.dispose();
     this.hpFillGeo.dispose();
     this.hpBgMat.dispose();

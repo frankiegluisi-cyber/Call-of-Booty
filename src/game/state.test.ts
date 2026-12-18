@@ -263,9 +263,10 @@ test('Armory wall weapons and $250 ammo box deduct Doubloons and refill all owne
   assert.equal(state.doubloons, 300);
 });
 
-test('Blunderbuss Shotgun uses 7-pellet spread, 6-shell tube, knockback, FOV punch, and clean reload', () => {
+test('Blunderbuss Shotgun uses 8-pellet spread, 6-shell tube, knockback, FOV punch, and clean reload', () => {
   const sg = WEAPONS.shotgun;
-  assert.equal(sg.pellets, 7);
+  assert.equal(sg.pelletCount, 8);
+  assert.equal(sg.pellets, 8);
   assert.equal(sg.magSize, 6);
   assert.equal(sg.maxReserve, 48);
   assert.ok(sg.spreadAds < sg.spreadHip);
@@ -366,15 +367,16 @@ test('CoD passive health regeneration waits 4s, heals smoothly, and resets on in
   assert.equal(state.hp, state.maxHp);
 });
 
-test('Player spawn inside Armory is unobstructed and buyable Armory doors cost 750 Doubloons', () => {
+test('Exterior player spawn in courtyard is unobstructed and buyable Armory doors cost 750 Doubloons', () => {
   const spawn = CONFIG.PLAYER_SPAWN;
   const resolved = resolveArenaMovement(spawn.x, spawn.z, CONFIG.PLAYER_RADIUS, false);
   assert.equal(resolved.x, spawn.x);
   assert.equal(resolved.z, spawn.z);
+  assert.ok(spawn.z > CONFIG.ARMORY_BOUNDS.maxZ);
 
   const state = createInitialGameState();
   state.phase = 'playing';
-  assert.deepEqual(state.armoryDoorsOpen, [false, false, false]);
+  assert.deepEqual(state.armoryDoorsOpen, [false]);
   assert.equal(tryOpenArmoryDoor(state, 0), 'insufficient');
   assert.equal(tryOpenArmoryDoor(state, 9), 'invalid');
 
@@ -383,10 +385,6 @@ test('Player spawn inside Armory is unobstructed and buyable Armory doors cost 7
   assert.equal(state.doubloons, 750);
   assert.equal(state.armoryDoorsOpen[0], true);
   assert.equal(tryOpenArmoryDoor(state, 0), 'already');
-
-  assert.equal(tryOpenArmoryDoor(state, 1), 'opened');
-  assert.equal(state.doubloons, 0);
-  assert.equal(state.armoryDoorsOpen[1], true);
 });
 
 test('Mystery Box spins for 950 Doubloons, presents Ray Gun / Lava Launcher / Chaingun, and equips or expires cleanly', () => {

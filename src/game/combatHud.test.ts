@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CombatHudController,
   computeDamageIndicatorBearingDeg,
   computeDamageVignetteOpacity,
+  RETICLE_HIT_POOL_SIZE,
 } from './combatHud';
 import { DEFAULT_WEAPON_ATTACH_POINTS } from './assets';
 import { WeaponId } from './config';
@@ -53,4 +55,29 @@ test('DEFAULT_WEAPON_ATTACH_POINTS exposes clean GLB-ready attach points for eve
     assert.equal(ap.hipPos.length, 3);
     assert.equal(ap.adsPos.length, 3);
   }
+});
+
+test('CombatHudController pools up to 10 crosshair hit markers, expires after 0.45s, and resets cleanly', () => {
+  const hud = new CombatHudController();
+  assert.equal(RETICLE_HIT_POOL_SIZE, 10);
+  assert.equal(hud.getActiveReticleHitCount(), 0);
+
+  for (let i = 0; i < 14; i++) {
+    hud.spawnReticleHitMarker(i === 0 ? 50 : 10, i / 14);
+  }
+  assert.equal(hud.getActiveReticleHitCount(), RETICLE_HIT_POOL_SIZE);
+
+  // Partial update keeps active markers alive
+  hud.update(0.2, 0, 0, 0, 100, 100, 0, 0.2);
+  assert.equal(hud.getActiveReticleHitCount(), RETICLE_HIT_POOL_SIZE);
+
+  // Completing 0.45s expires all slots
+  hud.update(0.3, 0, 0, 0, 100, 100, 0, 0.5);
+  assert.equal(hud.getActiveReticleHitCount(), 0);
+
+  // Pause/reset immediately clears active markers
+  hud.spawnReticleHitMarker(10, 0.5);
+  assert.equal(hud.getActiveReticleHitCount(), 1);
+  hud.reset();
+  assert.equal(hud.getActiveReticleHitCount(), 0);
 });

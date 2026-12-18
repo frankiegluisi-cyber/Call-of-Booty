@@ -1,7 +1,24 @@
 import * as THREE from 'three';
 import { ARENA_OBSTACLES, CONFIG, RectObstacle } from './config';
 
-export type HitZone = 'none' | 'body' | 'head';
+export type HitZone = 'none' | 'limb' | 'body' | 'head';
+
+export type WorldSurfaceKind = 'none' | 'stone' | 'wood' | 'metal' | 'ground';
+
+export interface WorldHitResult {
+  hit: boolean;
+  distance: number;
+  surface: WorldSurfaceKind;
+}
+
+export interface BarricadeBallisticTarget {
+  active: boolean;
+  x: number;
+  z: number;
+  cosYaw: number;
+  sinYaw: number;
+  hp?: number;
+}
 
 export interface HitboxTarget {
   id: number;
@@ -28,15 +45,32 @@ export const HITBOX_SPEC = {
   // Aligned to ~1.88m Rombie mesh (feet at y = 0, skull centered around y = 1.66)
   headOffsetY: 1.65,
   headRadius: 0.25,       // Forgiving yet crisp headshot sphere
-  bodyBottomY: 0.34,      // Lower capsule hemisphere center
-  bodyTopY: 1.32,         // Upper capsule hemisphere center
+  // Upper torso capsule (1.0x damage)
+  bodyBottomY: 0.78,      // Lower torso hemisphere center (keeps y=0.90 squarely torso)
+  bodyTopY: 1.32,         // Upper torso hemisphere center
   bodyRadius: 0.34,
+  // Limb envelopes (0.75x damage): lower legs + outer arm grazing zone
+  legBottomY: 0.14,
+  legTopY: 0.72,
+  legRadius: 0.27,
+  armBottomY: 0.84,
+  armTopY: 1.34,
+  armRadius: 0.46,
   broadphaseCenterY: 0.98,
-  broadphaseRadius: 1.25,
+  broadphaseRadius: 1.32,
   headshotMultiplier: 2.5,
   bodyMultiplier: 1.0,
+  limbMultiplier: 0.75,
   headshotPriorityBias: 0.16, // Favors headshot on grazing chin/neck rays
 } as const;
+
+export function createWorldHitResult(): WorldHitResult {
+  return {
+    hit: false,
+    distance: Infinity,
+    surface: 'none',
+  };
+}
 
 /**
  * Allocate once at module scope and pass into raycastRombies() to keep shots zero-GC.
@@ -53,6 +87,65 @@ export function createHitResult(): HitResult {
     hitY: 0,
     hitZ: 0,
   };
+}
+
+// Pre-allocated zero-GC scratch vectors for spread cone sampling
+const _spreadRight = new THREE.Vector3();
+const _spreadUp = new THREE.Vector3();
+const _spreadAxisY = new THREE.Vector3(0, 1, 0);
+const _spreadAxisX = new THREE.Vector3(1, 0, 0);
+
+/**
+ * Zero-allocation spread cone sampler.
+ * For multi-pellet weapons (e.g. 8-pellet Shotgun), uses a controlled center + evenly-spaced ring
+ * pattern with mild jitter so close-range blasts feel tight and reliable.
+ * For single-pellet weapons, samples uniformly inside a circular cone of half-angle `spreadRad`.
+ */
+export function sampleSpreadDirection(
+  baseDir: THREE.Vector3,
+  spreadRad: number,
+  pelletIndex: number,
+  totalPellets: number,
+  outDir: THREE.Vector3
+): THREE.Vector3 {
+  outDir.copy(baseDir).normalize();
+  if (spreadRad <= 1e-6) return outDir;
+
+  // Build orthonormal tangent basis perpendicular to baseDir
+  const ref = Math.abs(outDir.y) > 0.94 ? _spreadAxisX : _spreadAxisY;
+  _spreadRight.crossVectors(outDir, ref).normalize();
+  _spreadUp.crossVectors(_spreadRight, outDir).normalize();
+
+  const tanSpread = Math.tan(Math.min(spreadRad, 0.75));
+  let rx = 0;
+  let ry = 0;
+
+  if (totalPellets > 1) {
+    if (pelletIndex === 0) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.random() * 0.22 * tanSpread;
+      rx = Math.cos(ang) * rad;
+      ry = Math.sin(ang) * rad;
+    } else {
+      const ringCount = totalPellets - 1;
+      const baseAngle = ((pelletIndex - 1) / ringCount) * Math.PI * 2;
+      const angleJitter = (Math.random() - 0.5) * (Math.PI / ringCount) * 0.55;
+      const radFrac = 0.54 + Math.random() * 0.44;
+      const rad = radFrac * tanSpread;
+      rx = Math.cos(baseAngle + angleJitter) * rad;
+      ry = Math.sin(baseAngle + angleJitter) * rad;
+    }
+  } else {
+    const ang = Math.random() * Math.PI * 2;
+    const rad = Math.sqrt(Math.random()) * tanSpread;
+    rx = Math.cos(ang) * rad;
+    ry = Math.sin(ang) * rad;
+  }
+
+  outDir.x += _spreadRight.x * rx + _spreadUp.x * ry;
+  outDir.y += _spreadRight.y * rx + _spreadUp.y * ry;
+  outDir.z += _spreadRight.z * rx + _spreadUp.z * ry;
+  return outDir.normalize();
 }
 
 /**
@@ -211,6 +304,30 @@ export function rayAabbIntersect(
   return tMin >= 0 && tMin <= maxDist ? tMin : -1;
 }
 
+function classifyObstacleSurface(id: string): WorldSurfaceKind {
+  if (
+    id.includes('perk') ||
+    id.includes('mystery') ||
+    id.includes('ammo') ||
+    id.includes('kiosk') ||
+    id.includes('merc') ||
+    id.includes('ordnance')
+  ) {
+    return 'metal';
+  }
+  if (
+    id.includes('crate') ||
+    id.includes('barrel') ||
+    id.includes('gate') ||
+    id.includes('dock') ||
+    id.includes('pier') ||
+    id.includes('table')
+  ) {
+    return 'wood';
+  }
+  return 'stone';
+}
+
 /**
  * Zero-allocation analytical ballistic raycast against arena walls, obstacles, ground,
  * and Armory roof. Walls carrying a `windowCutout` split into solid sill, upper lintel,
@@ -221,8 +338,15 @@ export function raycastArenaObstacles(
   direction: THREE.Vector3,
   maxDist: number,
   pierUnlocked: boolean,
-  obstacles: readonly RectObstacle[] = ARENA_OBSTACLES
+  obstacles: readonly RectObstacle[] = ARENA_OBSTACLES,
+  outHit?: WorldHitResult
 ): number {
+  if (outHit) {
+    outHit.hit = false;
+    outHit.distance = maxDist;
+    outHit.surface = 'none';
+  }
+
   const lenSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
   if (lenSq < 1e-10) return maxDist;
 
@@ -235,22 +359,33 @@ export function raycastArenaObstacles(
   const dz = direction.z * invLen;
 
   let closest = maxDist;
+  let surface: WorldSurfaceKind = 'none';
 
   // 1. Ground plane (y = 0)
   if (dy < -1e-6 && oy > 0) {
     const tGround = -oy / dy;
     if (tGround > 0 && tGround < closest) {
       closest = tGround;
+      surface = 'ground';
     }
   }
 
   // 2. Outer perimeter stone seawalls (North, South, West) + Armory roof slab
   const tNorth = rayAabbIntersect(ox, oy, oz, dx, dy, dz, -21.7, 0, -21.7, 18.6, 2.7, -20.5, closest);
-  if (tNorth >= 0 && tNorth < closest) closest = tNorth;
+  if (tNorth >= 0 && tNorth < closest) {
+    closest = tNorth;
+    surface = 'stone';
+  }
   const tSouth = rayAabbIntersect(ox, oy, oz, dx, dy, dz, -21.7, 0, 20.5, 18.6, 2.7, 21.7, closest);
-  if (tSouth >= 0 && tSouth < closest) closest = tSouth;
+  if (tSouth >= 0 && tSouth < closest) {
+    closest = tSouth;
+    surface = 'stone';
+  }
   const tWest = rayAabbIntersect(ox, oy, oz, dx, dy, dz, -21.7, 0, -21.7, -20.5, 2.7, 21.7, closest);
-  if (tWest >= 0 && tWest < closest) closest = tWest;
+  if (tWest >= 0 && tWest < closest) {
+    closest = tWest;
+    surface = 'stone';
+  }
 
   const ab = CONFIG.ARMORY_BOUNDS;
   const tRoof = rayAabbIntersect(
@@ -259,7 +394,10 @@ export function raycastArenaObstacles(
     ab.maxX + 0.275, ab.height + 0.28, ab.maxZ + 0.275,
     closest
   );
-  if (tRoof >= 0 && tRoof < closest) closest = tRoof;
+  if (tRoof >= 0 && tRoof < closest) {
+    closest = tRoof;
+    surface = 'wood';
+  }
 
   // 3. Arena obstacles (honoring shootable window cutouts)
   for (let i = 0; i < obstacles.length; i++) {
@@ -267,6 +405,7 @@ export function raycastArenaObstacles(
     if (obs.blocksUntilPierUnlocked && pierUnlocked) continue;
     if (obs.requiresPierUnlocked && !pierUnlocked) continue;
 
+    const obsSurface = classifyObstacleSurface(obs.id);
     const win = obs.windowCutout;
     if (!win) {
       const t = rayAabbIntersect(
@@ -275,7 +414,10 @@ export function raycastArenaObstacles(
         obs.maxX, obs.height, obs.maxZ,
         closest
       );
-      if (t >= 0 && t < closest) closest = t;
+      if (t >= 0 && t < closest) {
+        closest = t;
+        surface = obsSurface;
+      }
       continue;
     }
 
@@ -286,7 +428,10 @@ export function raycastArenaObstacles(
       obs.maxX, win.sillY, obs.maxZ,
       closest
     );
-    if (tSill >= 0 && tSill < closest) closest = tSill;
+    if (tSill >= 0 && tSill < closest) {
+      closest = tSill;
+      surface = obsSurface;
+    }
 
     // Upper solid lintel/header (lintelY .. height)
     const tLintel = rayAabbIntersect(
@@ -295,7 +440,10 @@ export function raycastArenaObstacles(
       obs.maxX, obs.height, obs.maxZ,
       closest
     );
-    if (tLintel >= 0 && tLintel < closest) closest = tLintel;
+    if (tLintel >= 0 && tLintel < closest) {
+      closest = tLintel;
+      surface = obsSurface;
+    }
 
     // Vertical side pillars flanking the window opening (sillY .. lintelY)
     if (win.axis === 'x') {
@@ -306,7 +454,10 @@ export function raycastArenaObstacles(
           win.minSpan, win.lintelY, obs.maxZ,
           closest
         );
-        if (tLeft >= 0 && tLeft < closest) closest = tLeft;
+        if (tLeft >= 0 && tLeft < closest) {
+          closest = tLeft;
+          surface = obsSurface;
+        }
       }
       if (win.maxSpan < obs.maxX) {
         const tRight = rayAabbIntersect(
@@ -315,7 +466,10 @@ export function raycastArenaObstacles(
           obs.maxX, win.lintelY, obs.maxZ,
           closest
         );
-        if (tRight >= 0 && tRight < closest) closest = tRight;
+        if (tRight >= 0 && tRight < closest) {
+          closest = tRight;
+          surface = obsSurface;
+        }
       }
     } else {
       if (win.minSpan > obs.minZ) {
@@ -325,7 +479,10 @@ export function raycastArenaObstacles(
           obs.maxX, win.lintelY, win.minSpan,
           closest
         );
-        if (tStart >= 0 && tStart < closest) closest = tStart;
+        if (tStart >= 0 && tStart < closest) {
+          closest = tStart;
+          surface = obsSurface;
+        }
       }
       if (win.maxSpan < obs.maxZ) {
         const tEnd = rayAabbIntersect(
@@ -334,9 +491,18 @@ export function raycastArenaObstacles(
           obs.maxX, win.lintelY, obs.maxZ,
           closest
         );
-        if (tEnd >= 0 && tEnd < closest) closest = tEnd;
+        if (tEnd >= 0 && tEnd < closest) {
+          closest = tEnd;
+          surface = obsSurface;
+        }
       }
     }
+  }
+
+  if (outHit && surface !== 'none') {
+    outHit.hit = true;
+    outHit.distance = closest;
+    outHit.surface = surface;
   }
 
   return closest;
@@ -349,7 +515,7 @@ export interface ArmoryDoorBallisticTarget {
   minZ: number;
   maxZ: number;
   isOpen: boolean;
-  purchasedOpen?: boolean;
+  unlocked?: boolean;
   broken: boolean;
 }
 
@@ -365,7 +531,8 @@ export function raycastArmoryDoors(
   doorHeight = 2.6,
   wallHeight = 4.2,
   viewportMinY = 1.05,
-  viewportMaxY = 1.65
+  viewportMaxY = 1.65,
+  outHit?: WorldHitResult
 ): number {
   const lenSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
   if (lenSq < 1e-10) return maxDist;
@@ -379,6 +546,7 @@ export function raycastArmoryDoors(
   const dz = direction.z * invLen;
 
   let closest = maxDist;
+  let hitSurface: WorldSurfaceKind = 'none';
   const stileWidth = 0.24;
 
   for (let i = 0; i < doors.length; i++) {
@@ -390,17 +558,23 @@ export function raycastArmoryDoors(
       d.maxX, wallHeight, d.maxZ,
       closest
     );
-    if (tHeader >= 0 && tHeader < closest) closest = tHeader;
+    if (tHeader >= 0 && tHeader < closest) {
+      closest = tHeader;
+      hitSurface = 'stone';
+    }
 
     // Closed intact door leaf blocks lower slab, upper slab, and side stiles while leaving firing viewport open
-    if (!d.purchasedOpen && !d.isOpen && !d.broken) {
+    if (!d.isOpen && !d.broken) {
       const tLow = rayAabbIntersect(
         ox, oy, oz, dx, dy, dz,
         d.minX, 0, d.minZ,
         d.maxX, viewportMinY, d.maxZ,
         closest
       );
-      if (tLow >= 0 && tLow < closest) closest = tLow;
+      if (tLow >= 0 && tLow < closest) {
+        closest = tLow;
+        hitSurface = 'wood';
+      }
 
       const tHigh = rayAabbIntersect(
         ox, oy, oz, dx, dy, dz,
@@ -408,7 +582,10 @@ export function raycastArmoryDoors(
         d.maxX, doorHeight, d.maxZ,
         closest
       );
-      if (tHigh >= 0 && tHigh < closest) closest = tHigh;
+      if (tHigh >= 0 && tHigh < closest) {
+        closest = tHigh;
+        hitSurface = 'wood';
+      }
 
       const isZDoor = d.axis === 'z' || (d.maxZ - d.minZ) > (d.maxX - d.minX) * 1.5;
       if (isZDoor) {
@@ -418,7 +595,10 @@ export function raycastArmoryDoors(
           d.maxX, viewportMaxY, Math.min(d.maxZ, d.minZ + stileWidth),
           closest
         );
-        if (tStileA >= 0 && tStileA < closest) closest = tStileA;
+        if (tStileA >= 0 && tStileA < closest) {
+          closest = tStileA;
+          hitSurface = 'wood';
+        }
 
         const tStileB = rayAabbIntersect(
           ox, oy, oz, dx, dy, dz,
@@ -426,7 +606,10 @@ export function raycastArmoryDoors(
           d.maxX, viewportMaxY, d.maxZ,
           closest
         );
-        if (tStileB >= 0 && tStileB < closest) closest = tStileB;
+        if (tStileB >= 0 && tStileB < closest) {
+          closest = tStileB;
+          hitSurface = 'wood';
+        }
       } else {
         const tStileA = rayAabbIntersect(
           ox, oy, oz, dx, dy, dz,
@@ -434,7 +617,10 @@ export function raycastArmoryDoors(
           Math.min(d.maxX, d.minX + stileWidth), viewportMaxY, d.maxZ,
           closest
         );
-        if (tStileA >= 0 && tStileA < closest) closest = tStileA;
+        if (tStileA >= 0 && tStileA < closest) {
+          closest = tStileA;
+          hitSurface = 'wood';
+        }
 
         const tStileB = rayAabbIntersect(
           ox, oy, oz, dx, dy, dz,
@@ -442,16 +628,267 @@ export function raycastArmoryDoors(
           d.maxX, viewportMaxY, d.maxZ,
           closest
         );
-        if (tStileB >= 0 && tStileB < closest) closest = tStileB;
+        if (tStileB >= 0 && tStileB < closest) {
+          closest = tStileB;
+          hitSurface = 'wood';
+        }
       }
     }
+  }
+
+  if (outHit && hitSurface !== 'none' && closest < outHit.distance) {
+    outHit.hit = true;
+    outHit.distance = closest;
+    outHit.surface = hitSurface;
+  }
+
+  return closest;
+}
+
+export interface ArmoryWindowBallisticTarget {
+  axis: 'x' | 'z';
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Zero-allocation ballistic check against converted Armory boarded window frames.
+ * Solid waist-high sill (y: 0..0.95m), overhead lintel (y: 2.15..4.2m), and 0.2m side jambs block shots,
+ * while the full 1.6m x 1.2m window opening (and wooden boards) NEVER block gunfire or sightlines.
+ */
+export function raycastArmoryWindows(
+  origin: THREE.Vector3,
+  direction: THREE.Vector3,
+  maxDist: number,
+  windows: readonly ArmoryWindowBallisticTarget[],
+  sillY = 0.95,
+  lintelY = 2.15,
+  wallHeight = 4.2,
+  jambWidth = 0.2,
+  outHit?: WorldHitResult
+): number {
+  if (windows.length === 0) return maxDist;
+  const lenSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
+  if (lenSq < 1e-10) return maxDist;
+
+  const invLen = 1 / Math.sqrt(lenSq);
+  const ox = origin.x;
+  const oy = origin.y;
+  const oz = origin.z;
+  const dx = direction.x * invLen;
+  const dy = direction.y * invLen;
+  const dz = direction.z * invLen;
+
+  let closest = maxDist;
+  let hitSurface: WorldSurfaceKind = 'none';
+
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    // Waist-high sill (0..sillY)
+    const tSill = rayAabbIntersect(
+      ox, oy, oz, dx, dy, dz,
+      w.minX, 0, w.minZ,
+      w.maxX, sillY, w.maxZ,
+      closest
+    );
+    if (tSill >= 0 && tSill < closest) {
+      closest = tSill;
+      hitSurface = 'stone';
+    }
+
+    // Overhead lintel (lintelY..wallHeight)
+    const tLintel = rayAabbIntersect(
+      ox, oy, oz, dx, dy, dz,
+      w.minX, lintelY, w.minZ,
+      w.maxX, wallHeight, w.maxZ,
+      closest
+    );
+    if (tLintel >= 0 && tLintel < closest) {
+      closest = tLintel;
+      hitSurface = 'stone';
+    }
+
+    // Narrow side jambs flanking the 1.6m opening (sillY..lintelY)
+    if (w.axis === 'z') {
+      const tJambA = rayAabbIntersect(
+        ox, oy, oz, dx, dy, dz,
+        w.minX, sillY, w.minZ,
+        w.maxX, lintelY, Math.min(w.maxZ, w.minZ + jambWidth),
+        closest
+      );
+      if (tJambA >= 0 && tJambA < closest) {
+        closest = tJambA;
+        hitSurface = 'wood';
+      }
+      const tJambB = rayAabbIntersect(
+        ox, oy, oz, dx, dy, dz,
+        w.minX, sillY, Math.max(w.minZ, w.maxZ - jambWidth),
+        w.maxX, lintelY, w.maxZ,
+        closest
+      );
+      if (tJambB >= 0 && tJambB < closest) {
+        closest = tJambB;
+        hitSurface = 'wood';
+      }
+    } else {
+      const tJambA = rayAabbIntersect(
+        ox, oy, oz, dx, dy, dz,
+        w.minX, sillY, w.minZ,
+        Math.min(w.maxX, w.minX + jambWidth), lintelY, w.maxZ,
+        closest
+      );
+      if (tJambA >= 0 && tJambA < closest) {
+        closest = tJambA;
+        hitSurface = 'wood';
+      }
+      const tJambB = rayAabbIntersect(
+        ox, oy, oz, dx, dy, dz,
+        Math.max(w.minX, w.maxX - jambWidth), sillY, w.minZ,
+        w.maxX, lintelY, w.maxZ,
+        closest
+      );
+      if (tJambB >= 0 && tJambB < closest) {
+        closest = tJambB;
+        hitSurface = 'wood';
+      }
+    }
+  }
+
+  if (outHit && hitSurface !== 'none' && closest < outHit.distance) {
+    outHit.hit = true;
+    outHit.distance = closest;
+    outHit.surface = hitSurface;
   }
 
   return closest;
 }
 
 /**
- * Analytical hitbox raycasting against active Rombie capsules + head spheres.
+ * Zero-allocation analytical ballistic check against active Sandbag Barricades.
+ * Solid lower wall (y: 0..0.66m) and 3 upper buttress pillars (-0.98, 0, +0.98) block shots,
+ * while the 2 embrasure sightline cutouts (local x in (-0.75, -0.23) and (+0.23, +0.75)) stay open!
+ */
+export function raycastBarricades(
+  origin: THREE.Vector3,
+  direction: THREE.Vector3,
+  maxDist: number,
+  barricades: readonly BarricadeBallisticTarget[],
+  outHit?: WorldHitResult
+): number {
+  const lenSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
+  if (lenSq < 1e-10) return maxDist;
+
+  const invLen = 1 / Math.sqrt(lenSq);
+  const ox = origin.x;
+  const oy = origin.y;
+  const oz = origin.z;
+  const dx = direction.x * invLen;
+  const dy = direction.y * invLen;
+  const dz = direction.z * invLen;
+
+  let closest = maxDist;
+  let hitAny = false;
+
+  const halfW = 1.2;
+  const halfD = 0.24;
+  const baseH = 0.66;
+
+  for (let i = 0; i < barricades.length; i++) {
+    const b = barricades[i];
+    if (!b.active) continue;
+
+    // Fast broadphase sphere reject
+    const broadT = raySphereIntersect(
+      ox, oy, oz, dx, dy, dz,
+      b.x, 0.6, b.z,
+      1.55,
+      closest
+    );
+    if (broadT < 0) continue;
+
+    // Transform world ray into barricade local space (inverse rotation by yaw around Y)
+    const relX = ox - b.x;
+    const relZ = oz - b.z;
+    const lox = relX * b.cosYaw - relZ * b.sinYaw;
+    const loz = relX * b.sinYaw + relZ * b.cosYaw;
+    const ldx = dx * b.cosYaw - dz * b.sinYaw;
+    const ldz = dx * b.sinYaw + dz * b.cosYaw;
+
+    const hp = b.hp ?? 25;
+    const scaleY = hp <= 8 ? 0.86 : hp <= 16 ? 0.94 : 1.0;
+
+    // 1. Solid lower sandbag courses (y: 0..baseH)
+    const tBase = rayAabbIntersect(
+      lox, oy, loz, ldx, dy, ldz,
+      -halfW, 0, -halfD,
+      halfW, baseH * scaleY, halfD,
+      closest
+    );
+    if (tBase >= 0 && tBase < closest) {
+      closest = tBase;
+      hitAny = true;
+    }
+
+    // 2. Upper pillars (leaves 2 sightline cutouts cleanly open for firing through!)
+    if (hp > 8) {
+      const upperTopY = (hp <= 16 ? 1.0 : 1.2) * scaleY;
+      const upperBotY = baseH * scaleY;
+      const pHalfD = 0.21;
+
+      const tLeft = rayAabbIntersect(
+        lox, oy, loz, ldx, dy, ldz,
+        -1.21, upperBotY, -pHalfD,
+        -0.75, upperTopY, pHalfD,
+        closest
+      );
+      if (tLeft >= 0 && tLeft < closest) {
+        closest = tLeft;
+        hitAny = true;
+      }
+
+      const tCenter = rayAabbIntersect(
+        lox, oy, loz, ldx, dy, ldz,
+        -0.23, upperBotY, -pHalfD,
+        0.23, upperTopY, pHalfD,
+        closest
+      );
+      if (tCenter >= 0 && tCenter < closest) {
+        closest = tCenter;
+        hitAny = true;
+      }
+
+      const tRight = rayAabbIntersect(
+        lox, oy, loz, ldx, dy, ldz,
+        0.75, upperBotY, -pHalfD,
+        1.21, upperTopY, pHalfD,
+        closest
+      );
+      if (tRight >= 0 && tRight < closest) {
+        closest = tRight;
+        hitAny = true;
+      }
+    }
+  }
+
+  if (outHit && hitAny && closest < outHit.distance) {
+    outHit.hit = true;
+    outHit.distance = closest;
+    outHit.surface = 'ground';
+  }
+
+  return closest;
+}
+
+function zoneMultiplier(zone: HitZone): number {
+  if (zone === 'head') return HITBOX_SPEC.headshotMultiplier;
+  if (zone === 'limb') return HITBOX_SPEC.limbMultiplier;
+  return HITBOX_SPEC.bodyMultiplier;
+}
+
+/**
+ * Analytical hitbox raycasting against active Rombie Head > Torso (1.0x) > Limbs (0.75x).
  * Mutates `out` in-place (zero allocations) and returns true if any Rombie was hit.
  */
 export function raycastRombies(
@@ -494,7 +931,7 @@ export function raycastRombies(
     );
     if (broadT < 0) continue;
 
-    // Exact head sphere check
+    // 1. Exact head sphere check (highest priority)
     const headT = raySphereIntersect(
       ox, oy, oz, dx, dy, dz,
       t.x, t.y + HITBOX_SPEC.headOffsetY * s, t.z,
@@ -502,7 +939,7 @@ export function raycastRombies(
       closestDist
     );
 
-    // Exact body vertical capsule check
+    // 2. Exact upper torso capsule check (1.0x)
     const bodyT = rayVerticalCapsuleIntersect(
       ox, oy, oz, dx, dy, dz,
       t.x,
@@ -513,17 +950,51 @@ export function raycastRombies(
       closestDist
     );
 
-    // Headshot priority on grazing chin/neck shots
+    // Head > Torso > Limbs strict priority per target
     if (headT >= 0 && (bodyT < 0 || headT <= bodyT + HITBOX_SPEC.headshotPriorityBias)) {
       if (headT < closestDist) {
         closestDist = headT;
         bestIndex = i;
         bestZone = 'head';
       }
-    } else if (bodyT >= 0 && bodyT < closestDist) {
+      continue;
+    }
+
+    if (bodyT >= 0 && bodyT < closestDist) {
       closestDist = bodyT;
       bestIndex = i;
       bestZone = 'body';
+      continue;
+    }
+
+    // 3. Limbs check (0.75x): lower legs capsule + outer arm grazing envelope
+    const legT = rayVerticalCapsuleIntersect(
+      ox, oy, oz, dx, dy, dz,
+      t.x,
+      t.y + HITBOX_SPEC.legBottomY * s,
+      t.y + HITBOX_SPEC.legTopY * s,
+      t.z,
+      HITBOX_SPEC.legRadius * s,
+      closestDist
+    );
+    const armT = rayVerticalCapsuleIntersect(
+      ox, oy, oz, dx, dy, dz,
+      t.x,
+      t.y + HITBOX_SPEC.armBottomY * s,
+      t.y + HITBOX_SPEC.armTopY * s,
+      t.z,
+      HITBOX_SPEC.armRadius * s,
+      closestDist
+    );
+
+    let limbT = -1;
+    if (legT >= 0 && (armT < 0 || legT <= armT)) limbT = legT;
+    else if (armT >= 0) limbT = armT;
+
+    if (limbT >= 0 && limbT < closestDist) {
+      closestDist = limbT;
+      bestIndex = i;
+      bestZone = 'limb';
     }
   }
 
@@ -543,8 +1014,7 @@ export function raycastRombies(
   out.targetId = hitTarget.id;
   out.zone = bestZone;
   out.distance = closestDist;
-  out.damageMultiplier =
-    bestZone === 'head' ? HITBOX_SPEC.headshotMultiplier : HITBOX_SPEC.bodyMultiplier;
+  out.damageMultiplier = zoneMultiplier(bestZone);
   out.hitX = ox + dx * closestDist;
   out.hitY = oy + dy * closestDist;
   out.hitZ = oz + dz * closestDist;
@@ -552,8 +1022,9 @@ export function raycastRombies(
 }
 
 /**
- * Zero-allocation piercing analytical hitbox raycast (used by Kraken Sniper Rifle).
- * Populates up to `maxHits` entries in `outResults` sorted closest-to-farthest and returns hit count.
+ * Zero-allocation piercing analytical hitbox raycast (used by Sniper / LMG / Chaingun / Ballistic rounds).
+ * Evaluates Head > Torso > Limbs per target, populates up to `maxHits` entries in `outResults`
+ * sorted closest-to-farthest, and returns hit count.
  */
 export function raycastRombiesPiercing(
   origin: THREE.Vector3,
@@ -562,7 +1033,9 @@ export function raycastRombiesPiercing(
   targetCount: number,
   maxDist: number,
   maxHits: number,
-  outResults: HitResult[]
+  outResults: HitResult[],
+  ignoreTargetIds?: ArrayLike<number>,
+  ignoreCount = 0
 ): number {
   const cap = Math.min(maxHits, outResults.length);
   if (cap <= 0) return 0;
@@ -583,6 +1056,17 @@ export function raycastRombiesPiercing(
   for (let i = 0; i < targetCount; i++) {
     const t = targets[i];
     if (!t.active) continue;
+
+    if (ignoreTargetIds && ignoreCount > 0) {
+      let skip = false;
+      for (let g = 0; g < ignoreCount; g++) {
+        if (ignoreTargetIds[g] === t.id) {
+          skip = true;
+          break;
+        }
+      }
+      if (skip) continue;
+    }
 
     const s = t.scale;
     const broadT = raySphereIntersect(
@@ -618,6 +1102,32 @@ export function raycastRombiesPiercing(
     } else if (bodyT >= 0) {
       hitT = bodyT;
       zone = 'body';
+    } else {
+      const legT = rayVerticalCapsuleIntersect(
+        ox, oy, oz, dx, dy, dz,
+        t.x,
+        t.y + HITBOX_SPEC.legBottomY * s,
+        t.y + HITBOX_SPEC.legTopY * s,
+        t.z,
+        HITBOX_SPEC.legRadius * s,
+        maxDist
+      );
+      const armT = rayVerticalCapsuleIntersect(
+        ox, oy, oz, dx, dy, dz,
+        t.x,
+        t.y + HITBOX_SPEC.armBottomY * s,
+        t.y + HITBOX_SPEC.armTopY * s,
+        t.z,
+        HITBOX_SPEC.armRadius * s,
+        maxDist
+      );
+      if (legT >= 0 && (armT < 0 || legT <= armT)) {
+        hitT = legT;
+        zone = 'limb';
+      } else if (armT >= 0) {
+        hitT = armT;
+        zone = 'limb';
+      }
     }
     if (hitT < 0) continue;
 
@@ -648,8 +1158,7 @@ export function raycastRombiesPiercing(
     slot.targetId = t.id;
     slot.zone = zone;
     slot.distance = hitT;
-    slot.damageMultiplier =
-      zone === 'head' ? HITBOX_SPEC.headshotMultiplier : HITBOX_SPEC.bodyMultiplier;
+    slot.damageMultiplier = zoneMultiplier(zone);
     slot.hitX = ox + dx * hitT;
     slot.hitY = oy + dy * hitT;
     slot.hitZ = oz + dz * hitT;

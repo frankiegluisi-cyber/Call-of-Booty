@@ -11,6 +11,7 @@ import {
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type ControlMode = 'desktop' | 'touch';
 export type MysteryBoxPhase = 'idle' | 'spinning' | 'ready';
+export type MercenaryHudMode = 'inactive' | 'guard' | 'sniper' | 'repair';
 
 export interface MysteryBoxState {
   state: MysteryBoxPhase;
@@ -92,6 +93,11 @@ export interface HudSnapshot {
   maxClaymores: number;
   mysteryBoxState: MysteryBoxPhase;
   mysteryBoxWeaponName: string | null;
+  mercenaryHired: boolean;
+  mercenaryMode: MercenaryHudMode;
+  mercenaryKills: number;
+  sniperAutoUnscope: boolean;
+  autoSteadyScope: boolean;
 }
 
 export interface GameState {
@@ -121,6 +127,8 @@ export interface GameState {
   claymores: number;
   fireCooldown: number;
   reloadTimer: number;
+  reloadDuration: number;
+  reloadSeated: boolean;
   isReloading: boolean;
   isAds: boolean;
   pierUnlocked: boolean;
@@ -132,6 +140,8 @@ export interface GameState {
   damageFlash: number;
   muted: boolean;
   perfVisible: boolean;
+  mercenaryHired: boolean;
+  mercenaryKills: number;
 }
 
 export function createInitialGameState(bestWave = 1, muted = false, perfVisible = false): GameState {
@@ -160,6 +170,7 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
       smg: { mag: WEAPONS.smg.magSize, reserve: WEAPONS.smg.maxReserve },
       rifle: { mag: WEAPONS.rifle.magSize, reserve: WEAPONS.rifle.maxReserve },
       shotgun: { mag: WEAPONS.shotgun.magSize, reserve: WEAPONS.shotgun.maxReserve },
+      lmg: { mag: WEAPONS.lmg.magSize, reserve: WEAPONS.lmg.maxReserve },
       sniper: { mag: WEAPONS.sniper.magSize, reserve: WEAPONS.sniper.maxReserve },
       raygun: { mag: WEAPONS.raygun.magSize, reserve: WEAPONS.raygun.maxReserve },
       lavalauncher: { mag: WEAPONS.lavalauncher.magSize, reserve: WEAPONS.lavalauncher.maxReserve },
@@ -176,6 +187,8 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     claymores: CONFIG.CLAYMORE_START_COUNT,
     fireCooldown: 0,
     reloadTimer: 0,
+    reloadDuration: 0,
+    reloadSeated: false,
     isReloading: false,
     isAds: false,
     pierUnlocked: false,
@@ -187,6 +200,8 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     damageFlash: 0,
     muted,
     perfVisible,
+    mercenaryHired: false,
+    mercenaryKills: 0,
   };
 }
 
@@ -346,24 +361,12 @@ export function applyDamageToPlayer(state: GameState, amount: number): boolean {
   return false;
 }
 
-export function startWeaponReload(state: GameState): boolean {
-  if (state.isReloading) return false;
-  const spec = WEAPONS[state.activeWeapon];
-  const ammo = state.weaponAmmo[state.activeWeapon];
-  if (ammo.mag >= spec.magSize) return false;
-  if (ammo.reserve === 0) return false;
-  state.isReloading = true;
-  state.reloadTimer = spec.reloadTime;
-  return true;
-}
-
-export function finishWeaponReload(state: GameState): void {
+function seatWeaponMagazine(state: GameState): void {
   const spec = WEAPONS[state.activeWeapon];
   const ammo = state.weaponAmmo[state.activeWeapon];
   const needed = spec.magSize - ammo.mag;
   if (needed <= 0) {
-    state.isReloading = false;
-    state.reloadTimer = 0;
+    state.reloadSeated = true;
     return;
   }
   if (ammo.reserve < 0) {
@@ -373,8 +376,76 @@ export function finishWeaponReload(state: GameState): void {
     ammo.mag += take;
     ammo.reserve -= take;
   }
+  state.reloadSeated = true;
+}
+
+export function startWeaponReload(state: GameState): boolean {
+  if (state.isReloading) return false;
+  const spec = WEAPONS[state.activeWeapon];
+  const ammo = state.weaponAmmo[state.activeWeapon];
+  if (ammo.mag >= spec.magSize) return false;
+  if (ammo.reserve === 0) return false;
+  const duration = ammo.mag === 0 ? spec.reloadEmptyTimeS : spec.reloadTimeS;
+  state.isReloading = true;
+  state.reloadDuration = duration;
+  state.reloadTimer = duration;
+  state.reloadSeated = false;
+  return true;
+}
+
+/**
+ * Advances active reload and seats full magazine at spec.reloadCancelRatio (CoD reload-cancel).
+ */
+export function stepWeaponReload(
+  state: GameState,
+  dt: number
+): 'none' | 'seated' | 'finished' {
+  if (!state.isReloading || dt <= 0) return 'none';
+  const spec = WEAPONS[state.activeWeapon];
+  const totalDur = state.reloadDuration > 0 ? state.reloadDuration : spec.reloadTimeS;
+  state.reloadTimer = Math.max(0, state.reloadTimer - dt);
+
+  const elapsedRatio = totalDur > 0 ? 1 - state.reloadTimer / totalDur : 1;
+  let justSeated = false;
+  if (!state.reloadSeated && elapsedRatio >= spec.reloadCancelRatio) {
+    seatWeaponMagazine(state);
+    justSeated = true;
+  }
+
+  if (state.reloadTimer <= 0) {
+    if (!state.reloadSeated) {
+      seatWeaponMagazine(state);
+    }
+    state.isReloading = false;
+    state.reloadTimer = 0;
+    state.reloadDuration = 0;
+    state.reloadSeated = false;
+    return 'finished';
+  }
+  return justSeated ? 'seated' : 'none';
+}
+
+/**
+ * Cancels an active reload (e.g. on sprint, weapon swap, or melee).
+ * If magazine already seated past reloadCancelRatio, player keeps the refilled mag!
+ */
+export function tryCancelWeaponReload(state: GameState): boolean {
+  if (!state.isReloading) return false;
   state.isReloading = false;
   state.reloadTimer = 0;
+  state.reloadDuration = 0;
+  state.reloadSeated = false;
+  return true;
+}
+
+export function finishWeaponReload(state: GameState): void {
+  if (!state.reloadSeated) {
+    seatWeaponMagazine(state);
+  }
+  state.isReloading = false;
+  state.reloadTimer = 0;
+  state.reloadDuration = 0;
+  state.reloadSeated = false;
 }
 
 export function tryBuySmgOrAmmo(state: GameState): 'bought_smg' | 'bought_ammo' | 'insufficient' | 'full' {
@@ -488,6 +559,26 @@ export function tryOpenArmoryDoor(
   state.doubloons -= cost;
   state.armoryDoorsOpen[doorId] = true;
   return 'opened';
+}
+
+export function tryHireMercenary(
+  state: GameState
+): 'hired' | 'already' | 'insufficient' {
+  if (state.mercenaryHired) return 'already';
+  if (state.doubloons < CONFIG.MERC_COST) return 'insufficient';
+  state.doubloons -= CONFIG.MERC_COST;
+  state.mercenaryHired = true;
+  return 'hired';
+}
+
+export function tryHireRiotDuo(
+  state: GameState,
+  aliveCount: number
+): 'hired' | 'already' | 'insufficient' {
+  if (aliveCount > 0) return 'already';
+  if (state.doubloons < CONFIG.RIOT_DUO_COST) return 'insufficient';
+  state.doubloons -= CONFIG.RIOT_DUO_COST;
+  return 'hired';
 }
 
 export function pickMysteryBoxWeapon(state: GameState, roll = Math.random()): WeaponId {
@@ -880,12 +971,16 @@ export function buildHudSnapshot(
   isPlacingBarricade = false,
   barricadePreviewValid = false,
   barricadeCount = 0,
-  barricadeMax = 6
+  barricadeMax = 6,
+  mercenaryMode: MercenaryHudMode = 'inactive',
+  sniperAutoUnscope = false,
+  autoSteadyScope = false
 ): HudSnapshot {
   const spec = WEAPONS[state.activeWeapon];
+  const activeReloadDur = state.reloadDuration > 0 ? state.reloadDuration : spec.reloadTimeS;
   const reloadProgress =
-    state.isReloading && spec.reloadTime > 0
-      ? Math.max(0, Math.min(1, 1 - state.reloadTimer / spec.reloadTime))
+    state.isReloading && activeReloadDur > 0
+      ? Math.max(0, Math.min(1, 1 - state.reloadTimer / activeReloadDur))
       : 0;
   const reloadStep = Math.round(reloadProgress * 20) / 20;
   const damageStep = Math.round(state.damageFlash * 10) / 10;
@@ -910,6 +1005,7 @@ export function buildHudSnapshot(
       smg: { ...state.weaponAmmo.smg },
       rifle: { ...state.weaponAmmo.rifle },
       shotgun: { ...state.weaponAmmo.shotgun },
+      lmg: { ...state.weaponAmmo.lmg },
       sniper: { ...state.weaponAmmo.sniper },
       raygun: { ...state.weaponAmmo.raygun },
       lavalauncher: { ...state.weaponAmmo.lavalauncher },
@@ -948,6 +1044,11 @@ export function buildHudSnapshot(
     mysteryBoxState: state.mysteryBox.state,
     mysteryBoxWeaponName:
       state.mysteryBox.state === 'ready' ? WEAPONS[state.mysteryBox.rolledWeaponId].name : null,
+    mercenaryHired: state.mercenaryHired,
+    mercenaryMode: state.mercenaryHired ? mercenaryMode : 'inactive',
+    mercenaryKills: state.mercenaryKills,
+    sniperAutoUnscope,
+    autoSteadyScope,
   };
 }
 
@@ -996,6 +1097,11 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.grenades === b.grenades &&
     a.claymores === b.claymores &&
     a.mysteryBoxState === b.mysteryBoxState &&
-    a.mysteryBoxWeaponName === b.mysteryBoxWeaponName
+    a.mysteryBoxWeaponName === b.mysteryBoxWeaponName &&
+    a.mercenaryHired === b.mercenaryHired &&
+    a.mercenaryMode === b.mercenaryMode &&
+    a.mercenaryKills === b.mercenaryKills &&
+    a.sniperAutoUnscope === b.sniperAutoUnscope &&
+    a.autoSteadyScope === b.autoSteadyScope
   );
 }

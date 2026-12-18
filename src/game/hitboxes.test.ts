@@ -7,12 +7,13 @@ import {
   HitboxTarget,
   raycastArenaObstacles,
   raycastArmoryDoors,
+  raycastArmoryWindows,
   raycastRombies,
   raycastRombiesPiercing,
   raySphereIntersect,
   rayVerticalCapsuleIntersect,
 } from './hitboxes';
-import { createInitialArmoryDoors, damageArmoryDoor } from './armory';
+import { createInitialArmoryDoors, createInitialArmoryWindows, damageArmoryDoor } from './armory';
 import { CrosshairAdsController, DEFAULT_ADS_PROFILE } from './crosshairAds';
 
 test('raySphereIntersect hits front surface and misses away-pointing or out-of-range rays', () => {
@@ -184,18 +185,19 @@ test('Expanded Armory firing windows allow eye-level bullets cleanly while sill,
   assert.ok(Math.abs(eastSolid - 7.55) < 0.05, `Expected East solid wall block at 7.55m, got ${eastSolid}`);
 });
 
-test('raycastArmoryDoors lets bullets pass through closed firing viewport (y: 1.05..1.65m) while blocking slabs and stiles', () => {
+test('raycastArmoryDoors and raycastArmoryWindows pass gunfire through open ports/window openings while blocking sills, stiles, and slabs', () => {
   const doors = createInitialArmoryDoors();
+  const windows = createInitialArmoryWindows();
   const dirSouth = new THREE.Vector3(0, 0, 1);
   const dirEast = new THREE.Vector3(1, 0, 0);
 
   // Shooting straight through closed South door firing viewport (y = 1.35, x = 0) passes freely
   assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 1.35, 0), dirSouth, 20, doors), 20);
 
-  // Shooting through closed East door firing viewport (y = 1.35, z = -0.5) passes freely
-  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 1.35, -0.5), dirEast, 20, doors), 20);
+  // Shooting through East boarded window opening (y = 1.35, z = -0.5) passes freely even with all 6 boards intact
+  assert.equal(raycastArmoryWindows(new THREE.Vector3(0, 1.35, -0.5), dirEast, 20, windows), 20);
 
-  // Lower door slab (y = 0.65), upper door slab (y = 2.1), overhead lintel (y = 3.2), and side stile (x = 0.85, y = 1.35) block shots
+  // Lower door slab (y = 0.65), upper door slab (y = 2.1), and side stile (x = 0.85, y = 1.35) block shots
   const lowHit = raycastArmoryDoors(new THREE.Vector3(0, 0.65, 0), dirSouth, 20, doors);
   assert.ok(lowHit > 5.0 && lowHit < 5.2, `Expected South door lower slab hit near 5.05, got ${lowHit}`);
 
@@ -205,16 +207,20 @@ test('raycastArmoryDoors lets bullets pass through closed firing viewport (y: 1.
   const stileHit = raycastArmoryDoors(new THREE.Vector3(0.85, 1.35, 0), dirSouth, 20, doors);
   assert.ok(stileHit > 5.0 && stileHit < 5.2, `Expected South door stile hit near 5.05, got ${stileHit}`);
 
-  const eastLowHit = raycastArmoryDoors(new THREE.Vector3(0, 0.65, -0.5), dirEast, 20, doors);
-  assert.ok(eastLowHit > 7.5 && eastLowHit < 7.65, `Expected East door lower slab hit near 7.55, got ${eastLowHit}`);
+  // Waist-high East window sill (y = 0.65) and overhead lintel (y = 2.6) block shots
+  const eastSillHit = raycastArmoryWindows(new THREE.Vector3(0, 0.65, -0.5), dirEast, 20, windows);
+  assert.ok(eastSillHit > 7.5 && eastSillHit < 7.65, `Expected East window sill hit near 7.55, got ${eastSillHit}`);
 
-  // Purchasing South door open lets even low shots pass straight through
-  doors[0].purchasedOpen = true;
+  const eastLintelHit = raycastArmoryWindows(new THREE.Vector3(0, 2.6, -0.5), dirEast, 20, windows);
+  assert.ok(eastLintelHit > 7.5 && eastLintelHit < 7.65, `Expected East window lintel hit near 7.55, got ${eastLintelHit}`);
+
+  // Opening or breaking South door lets even low shots pass straight through
+  doors[0].unlocked = true;
+  doors[0].isOpen = true;
   assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 0.65, 0), dirSouth, 20, doors), 20);
-
-  // Breaking East door also lets low shots pass straight through
-  for (let i = 0; i < 30; i++) damageArmoryDoor(doors[1], 1);
-  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 0.65, -0.5), dirEast, 20, doors), 20);
+  doors[0].isOpen = false;
+  for (let i = 0; i < 30; i++) damageArmoryDoor(doors[0], 1);
+  assert.equal(raycastArmoryDoors(new THREE.Vector3(0, 0.65, 0), dirSouth, 20, doors), 20);
 });
 
 test('CrosshairAdsController applies shotgun FOV punch and decays smoothly back to hip FOV', () => {
