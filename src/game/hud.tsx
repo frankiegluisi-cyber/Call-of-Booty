@@ -1239,9 +1239,10 @@ export const GameHud: React.FC<HudProps> = ({
           viewBox="0 0 400 400"
           fill="none"
         >
-          {/* Outer machined brass/steel scope lens ring */}
+          {/* Outer machined brass/steel scope lens ring + subtle glass highlight */}
           <circle cx="200" cy="200" r="192" stroke="#0b1117" strokeWidth="14" />
-          <circle cx="200" cy="200" r="185" stroke="rgba(124, 248, 255, 0.24)" strokeWidth="1.2" />
+          <circle cx="200" cy="200" r="185" stroke="rgba(124, 248, 255, 0.26)" strokeWidth="1.3" />
+          <path d="M 62 110 A 164 164 0 0 1 148 45" stroke="rgba(165, 243, 252, 0.14)" strokeWidth="2.4" strokeLinecap="round" />
 
           {/* Heavy outer stadia posts */}
           <line x1="14" y1="200" x2="112" y2="200" stroke="#05080d" strokeWidth="3.2" />
@@ -1250,8 +1251,10 @@ export const GameHud: React.FC<HudProps> = ({
           <line x1="200" y1="14" x2="200" y2="112" stroke="#05080d" strokeWidth="2.4" />
 
           {/* Fine center hairline cross */}
-          <line x1="112" y1="200" x2="288" y2="200" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
-          <line x1="200" y1="112" x2="200" y2="288" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
+          <line x1="112" y1="200" x2="195" y2="200" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
+          <line x1="205" y1="200" x2="288" y2="200" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
+          <line x1="200" y1="112" x2="200" y2="195" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
+          <line x1="200" y1="205" x2="200" y2="288" stroke="rgba(8, 12, 18, 0.92)" strokeWidth="1.15" />
 
           {/* Mildot rangefinder hash marks (horizontal & vertical) */}
           <circle cx="136" cy="200" r="1.9" fill="#070b10" />
@@ -1271,9 +1274,10 @@ export const GameHud: React.FC<HudProps> = ({
           {/* Ballistic drop stadia bars on lower post */}
           <line x1="191" y1="228" x2="209" y2="228" stroke="#070b10" strokeWidth="1.2" />
           <line x1="187" y1="252" x2="213" y2="252" stroke="#070b10" strokeWidth="1.2" />
+          <line x1="183" y1="276" x2="217" y2="276" stroke="#070b10" strokeWidth="1.2" />
 
           {/* Crisp illuminated center targeting dot */}
-          <circle cx="200" cy="200" r="2.1" fill="#7cf8ff" opacity="0.92" />
+          <circle cx="200" cy="200" r="2.0" fill="#7cf8ff" opacity="0.95" />
         </svg>
 
         <div id="scope-breath-hud" className="scope-breath-hud">

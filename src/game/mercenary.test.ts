@@ -42,11 +42,11 @@ test('Mercenary containment clamp keeps NPC strictly inside Armory even across o
   assert.equal(isInsideArmory(clampedEast.x, clampedEast.z), true);
   assert.ok(clampedEast.x <= CONFIG.ARMORY_INTERIOR.maxX - MERCENARY_CONFIG.armoryMargin + 0.001);
 
-  // Clears interior Mercenary desk AABB
-  const clampedDesk = clampMercenaryInsideArmory(3.2, -4.4, MERCENARY_CONFIG.radius);
+  // Clears interior Mercenary desk AABB (x: 3.65..4.75, z: -6.05..-5.15)
+  const clampedDesk = clampMercenaryInsideArmory(4.2, -5.6, MERCENARY_CONFIG.radius);
   assert.equal(isInsideArmory(clampedDesk.x, clampedDesk.z), true);
   assert.ok(
-    clampedDesk.x < 2.65 || clampedDesk.x > 3.75 || clampedDesk.z < -4.85 || clampedDesk.z > -3.95
+    clampedDesk.x < 3.65 || clampedDesk.x > 4.75 || clampedDesk.z < -6.05 || clampedDesk.z > -5.15
   );
 });
 
@@ -60,9 +60,9 @@ test('Mercenary LOS respects solid Armory walls and fires through open doors or 
     false
   );
 
-  // South-West Armory window cutout (x: -6.1..-2.3, sillY: 1.15, lintelY: 2.35) allows clear eye-height LOS
+  // South-West Armory window cutout (x: -7.4..-2.6, sillY: 1.15, lintelY: 2.35) allows clear eye-height LOS
   assert.equal(
-    hasMercenaryLineOfSight(-4.2, 1.48, 4.35, -4.2, 1.54, 12.0, false, doors, 50, windows),
+    hasMercenaryLineOfSight(-5.0, 1.48, 5.75, -5.0, 1.54, 14.0, false, doors, 50, windows),
     true
   );
 
@@ -93,8 +93,8 @@ test('Mercenary switches between Guard Mode (carbine) and Sniper Support Mode (5
   const merc = createInitialMercenaryState();
   merc.active = true;
   merc.mode = 'guard';
-  merc.x = -4.2;
-  merc.z = 4.35; // Positioned inside SW Armory window
+  merc.x = -5.0;
+  merc.z = 5.75; // Positioned inside SW Armory window
   merc.fireCooldown = 0;
 
   // Player inside Armory -> Guard Mode
@@ -106,7 +106,7 @@ test('Mercenary switches between Guard Mode (carbine) and Sniper Support Mode (5
     0,
     false,
     doors,
-    [{ index: 0, active: true, isDying: false, x: -4.2, z: 11.5, targetDoorIndex: -1 }],
+    [{ index: 0, active: true, isDying: false, x: -5.0, z: 12.5, targetDoorIndex: -1 }],
     (ev) => shots.push(ev)
   );
   assert.equal(merc.mode, 'guard');

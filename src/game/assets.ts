@@ -47,6 +47,13 @@ export interface WeaponViewmodelRig {
   muzzleFlash: THREE.Mesh;
   attachPoints: WeaponAttachPoints;
   anchors?: WeaponAnchorNodes;
+  slideOrBolt?: THREE.Object3D;
+  slideBaseZ?: number;
+  pumpOrHandle?: THREE.Object3D;
+  pumpBaseZ?: number;
+  magMesh?: THREE.Object3D;
+  magBaseY?: number;
+  rotaryGroup?: THREE.Object3D;
 }
 
 export type WeaponModelFactoryFn = (
@@ -693,6 +700,19 @@ export class AssetFactory {
     };
   }
 
+  private createStarMuzzleFlashGeo(radius: number, length: number): THREE.BufferGeometry {
+    const cone = new THREE.ConeGeometry(radius * 0.72, length, 6);
+    const finA = new THREE.BoxGeometry(radius * 2.15, length * 0.42, radius * 0.16);
+    finA.translate(0, -length * 0.18, 0);
+    const finB = new THREE.BoxGeometry(radius * 0.16, length * 0.42, radius * 2.15);
+    finB.translate(0, -length * 0.18, 0);
+    const merged = mergeGeometries([cone, finA, finB], false);
+    cone.dispose();
+    finA.dispose();
+    finB.dispose();
+    return this.trackGeo(merged);
+  }
+
   public createWeaponViewmodel(weaponId: WeaponId): WeaponViewmodelRig {
     const attachPoints = DEFAULT_WEAPON_ATTACH_POINTS[weaponId];
     const perWeaponFactory = this.weaponModelFactories[weaponId];
@@ -810,27 +830,44 @@ export class AssetFactory {
       hammer.rotation.x = -0.58;
       root.add(hammer);
 
-      // Rear iron U-notch ears (clear open channel around y = 0.088 center sightline)
-      const rearEarGeo = this.trackGeo(new THREE.BoxGeometry(0.011, 0.018, 0.014));
+      // Rear iron U-notch ears + amber tritium dots (open channel around y = 0.088 center sightline)
+      const rearEarGeo = this.trackGeo(new THREE.BoxGeometry(0.01, 0.017, 0.014));
       const rearL = new THREE.Mesh(rearEarGeo, darkMetalMat);
       rearL.position.set(-0.017, 0.083, 0.048);
       root.add(rearL);
       const rearR = new THREE.Mesh(rearEarGeo, darkMetalMat);
       rearR.position.set(0.017, 0.083, 0.048);
       root.add(rearR);
+      const rearDotGeo = this.trackGeo(new THREE.BoxGeometry(0.0032, 0.0032, 0.003));
+      const rearDotL = new THREE.Mesh(rearDotGeo, acogDotMat);
+      rearDotL.position.set(-0.017, 0.087, 0.056);
+      root.add(rearDotL);
+      const rearDotR = new THREE.Mesh(rearDotGeo, acogDotMat);
+      rearDotR.position.set(0.017, 0.087, 0.056);
+      root.add(rearDotR);
 
-      // Slim front brass blade sight peeking cleanly inside the U-notch at y = 0.088
-      const frontBlade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.0045, 0.018, 0.01)), brassMat);
-      frontBlade.position.set(0, 0.08, -0.175);
+      // Slim front blade sight + crisp tritium tip peeking cleanly inside the U-notch at y = 0.088
+      const frontBlade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.0042, 0.017, 0.01)), brassMat);
+      frontBlade.position.set(0, 0.079, -0.175);
       root.add(frontBlade);
+      const frontTip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.0044, 0.0044, 0.005)), holoDotMat);
+      frontTip.position.set(0, 0.088, -0.174);
+      root.add(frontTip);
 
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.15, 6)), flashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.068, 0.16), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: slide,
+        slideBaseZ: -0.055,
+      };
     }
 
     if (weaponId === 'smg') {
@@ -849,6 +886,10 @@ export class AssetFactory {
       const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.07, 0.078, 0.27)), brassMat);
       receiver.position.set(0, 0.022, -0.025);
       root.add(receiver);
+
+      const chargeHandle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.024, 0.012, 0.018)), steelMat);
+      chargeHandle.position.set(-0.044, 0.044, -0.04);
+      root.add(chargeHandle);
 
       const shroud = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.16, 8)),
@@ -887,24 +928,45 @@ export class AssetFactory {
       grip.rotation.x = 0.22;
       root.add(grip);
 
-      // Open Reflex Red-Dot optic housing centered strictly at (0, 0.094, -0.05)
-      const reflexBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.012, 0.068)), darkMetalMat);
+      // Open Reflex Red-Dot optic housing centered strictly at (0, 0.094, -0.05) with tinted glass lens
+      const reflexBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.011, 0.066)), darkMetalMat);
       reflexBase.position.set(0, 0.066, -0.05);
       root.add(reflexBase);
-      const reflexFrame = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.024, 0.004, 6, 14)), darkMetalMat);
+      const reflexFrame = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.024, 0.0025, 6, 16)), darkMetalMat);
       reflexFrame.position.set(0, 0.094, -0.05);
       root.add(reflexFrame);
-      const reflexDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0028, 6, 6)), redDotMat);
+      const reflexGlassMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x7cf8ff,
+          transparent: true,
+          opacity: 0.13,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const reflexGlass = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.023, 14)), reflexGlassMat);
+      reflexGlass.position.set(0, 0.094, -0.05);
+      root.add(reflexGlass);
+      const reflexDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.002, 6, 6)), redDotMat);
       reflexDot.position.set(0, 0.094, -0.05);
       root.add(reflexDot);
 
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.07, 0.15, 6)), flashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.068, 0.15), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: chargeHandle,
+        slideBaseZ: -0.04,
+        magMesh: drumMag,
+        magBaseY: -0.082,
+      };
     }
 
     if (weaponId === 'rifle') {
@@ -916,6 +978,10 @@ export class AssetFactory {
       const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.066, 0.08, 0.31)), steelMat);
       receiver.position.set(0, 0.026, -0.03);
       root.add(receiver);
+
+      const chargeHandle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.024, 0.012, 0.022)), darkMetalMat);
+      chargeHandle.position.set(0.042, 0.046, -0.04);
+      root.add(chargeHandle);
 
       const topRail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.034, 0.014, 0.34)), darkMetalMat);
       topRail.position.set(0, 0.072, -0.09);
@@ -954,31 +1020,55 @@ export class AssetFactory {
       grip.rotation.x = 0.24;
       root.add(grip);
 
-      // Square Holographic Optic Hood centered at (0, 0.104, -0.04) with crisp emerald center reticle pip
-      const holoBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.046, 0.016, 0.075)), darkMetalMat);
+      // Square Holographic Optic Hood centered at (0, 0.104, -0.04) with faint emerald glass + ring + pip
+      const holoBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.015, 0.072)), darkMetalMat);
       holoBase.position.set(0, 0.082, -0.04);
       root.add(holoBase);
-      const holoPostGeo = this.trackGeo(new THREE.BoxGeometry(0.007, 0.042, 0.068));
+      const holoPostGeo = this.trackGeo(new THREE.BoxGeometry(0.0046, 0.042, 0.066));
       const holoL = new THREE.Mesh(holoPostGeo, darkMetalMat);
-      holoL.position.set(-0.022, 0.105, -0.04);
+      holoL.position.set(-0.023, 0.105, -0.04);
       root.add(holoL);
       const holoR = new THREE.Mesh(holoPostGeo, darkMetalMat);
-      holoR.position.set(0.022, 0.105, -0.04);
+      holoR.position.set(0.023, 0.105, -0.04);
       root.add(holoR);
-      const holoTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.007, 0.068)), darkMetalMat);
-      holoTop.position.set(0, 0.128, -0.04);
+      const holoTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.0048, 0.066)), darkMetalMat);
+      holoTop.position.set(0, 0.127, -0.04);
       root.add(holoTop);
-      const holoPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0026, 6, 6)), holoDotMat);
+      const holoGlassMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x3ef0a0,
+          transparent: true,
+          opacity: 0.11,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const holoGlass = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.041, 0.038)), holoGlassMat);
+      holoGlass.position.set(0, 0.104, -0.04);
+      root.add(holoGlass);
+      const holoRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.0085, 0.0009, 6, 14)), holoDotMat);
+      holoRing.position.set(0, 0.104, -0.04);
+      root.add(holoRing);
+      const holoPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.002, 6, 6)), holoDotMat);
       holoPip.position.set(0, 0.104, -0.04);
       root.add(holoPip);
 
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.085, 0.2, 6)), flashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.085, 0.21), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: chargeHandle,
+        slideBaseZ: -0.04,
+        magMesh: mag,
+        magBaseY: -0.088,
+      };
     }
 
     if (weaponId === 'shotgun') {
@@ -1021,25 +1111,40 @@ export class AssetFactory {
       pump.position.set(0, -0.004, -0.275);
       root.add(pump);
 
-      // Top sighting rib + brass bead aligned at y = 0.086
+      // Top sighting rib + rear ghost ears + brass/tritium bead aligned at y = 0.086
       const rib = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.009, 0.42)), darkMetalMat);
       rib.position.set(0, 0.072, -0.31);
       root.add(rib);
 
-      const bead = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.008, 6, 6)), brassMat);
-      bead.position.set(0, 0.085, -0.54);
+      const sgRearGeo = this.trackGeo(new THREE.BoxGeometry(0.008, 0.014, 0.014));
+      const sgRearL = new THREE.Mesh(sgRearGeo, darkMetalMat);
+      sgRearL.position.set(-0.015, 0.081, -0.02);
+      root.add(sgRearL);
+      const sgRearR = new THREE.Mesh(sgRearGeo, darkMetalMat);
+      sgRearR.position.set(0.015, 0.081, -0.02);
+      root.add(sgRearR);
+
+      const bead = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0065, 6, 6)), acogDotMat);
+      bead.position.set(0, 0.086, -0.54);
       root.add(bead);
 
       const sgFlashMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: 0xff9b42, transparent: true, opacity: 0.94 })
       );
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.25, 6)), sgFlashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.13, 0.25), sgFlashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        pumpOrHandle: pump,
+        pumpBaseZ: -0.275,
+      };
     }
 
     if (weaponId === 'lmg') {
@@ -1051,6 +1156,10 @@ export class AssetFactory {
       const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.092, 0.096, 0.34)), steelMat);
       receiver.position.set(0, 0.028, -0.03);
       root.add(receiver);
+
+      const boltKnob = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.026, 0.014, 0.024)), brassMat);
+      boltKnob.position.set(0.056, 0.048, -0.05);
+      root.add(boltKnob);
 
       // Feed tray top cover
       const feedCover = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.082, 0.022, 0.22)), darkMetalMat);
@@ -1098,7 +1207,7 @@ export class AssetFactory {
       grip.rotation.x = 0.24;
       root.add(grip);
 
-      // ACOG Prism Optic centered at (0, 0.112, -0.05) with glowing amber pip
+      // ACOG Prism Optic centered at (0, 0.112, -0.05) with tinted glass disc + glowing amber pip
       const acogMount = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.038, 0.018, 0.085)), darkMetalMat);
       acogMount.position.set(0, 0.095, -0.05);
       root.add(acogMount);
@@ -1112,29 +1221,50 @@ export class AssetFactory {
         })
       );
       const acogBody = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.024, 0.021, 0.11, 10, 1, true)),
+        this.trackGeo(new THREE.CylinderGeometry(0.024, 0.022, 0.11, 10, 1, true)),
         acogTubeMat
       );
       acogBody.rotation.x = Math.PI / 2;
       acogBody.position.set(0, 0.112, -0.055);
       root.add(acogBody);
       const acogRing = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.021, 0.0035, 6, 12)),
+        this.trackGeo(new THREE.TorusGeometry(0.023, 0.0026, 6, 14)),
         brassMat
       );
       acogRing.position.set(0, 0.112, 0.013);
       root.add(acogRing);
-      const acogPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.003, 6, 6)), acogDotMat);
+      const acogGlassMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xffc857,
+          transparent: true,
+          opacity: 0.1,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const acogGlass = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.021, 12)), acogGlassMat);
+      acogGlass.position.set(0, 0.112, 0.012);
+      root.add(acogGlass);
+      const acogPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0022, 6, 6)), acogDotMat);
       acogPip.position.set(0, 0.112, 0.012);
       root.add(acogPip);
 
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.105, 0.22, 6)), flashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.105, 0.22), flashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: boltKnob,
+        slideBaseZ: -0.05,
+        magMesh: ammoBox,
+        magBaseY: -0.074,
+      };
     }
 
     if (weaponId === 'sniper') {
@@ -1151,13 +1281,16 @@ export class AssetFactory {
       chassis.position.set(0, 0.024, -0.14);
       root.add(chassis);
 
-      // Bolt handle arm & brass bolt knob on right side of receiver
+      // Bolt handle arm & brass bolt knob grouped for authentic lift-pull cycling
+      const boltGroup = new THREE.Group();
+      boltGroup.position.set(0, 0, 0);
       const boltStem = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.014, 0.014)), steelMat);
       boltStem.position.set(0.046, 0.036, 0.01);
-      root.add(boltStem);
+      boltGroup.add(boltStem);
       const boltKnob = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.014, 8, 8)), brassMat);
       boltKnob.position.set(0.068, 0.028, 0.01);
-      root.add(boltKnob);
+      boltGroup.add(boltKnob);
+      root.add(boltGroup);
 
       const longBarrel = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.015, 0.019, 0.48, 10)),
@@ -1196,7 +1329,14 @@ export class AssetFactory {
       scopeRingR.position.set(0, 0.076, -0.01);
       root.add(scopeRingR);
 
-      const lensMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x6bf7ff }));
+      const lensMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x6bf7ff,
+          transparent: true,
+          opacity: 0.24,
+          depthWrite: false,
+        })
+      );
       const scopeLens = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.02, 10)), lensMat);
       scopeLens.position.set(0, 0.102, 0.052);
       root.add(scopeLens);
@@ -1204,13 +1344,20 @@ export class AssetFactory {
       const sniperFlashMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: 0x8ef9ff, transparent: true, opacity: 0.94 })
       );
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.09, 0.24, 6)), sniperFlashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.095, 0.25), sniperFlashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: boltGroup,
+        slideBaseZ: 0,
+      };
     }
 
     if (weaponId === 'raygun') {
@@ -1257,27 +1404,46 @@ export class AssetFactory {
       plasmaCore.position.set(0, 0.065, -0.03);
       root.add(plasmaCore);
 
-      const finSight = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.018, 0.0035, 6, 12)), brassMat);
+      const finSight = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.019, 0.0024, 6, 14)), brassMat);
       finSight.position.set(0, 0.086, -0.12);
       root.add(finSight);
-      const finDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.003, 6, 6)), energyGlowMat);
+      const rayLensMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x3ef0a0,
+          transparent: true,
+          opacity: 0.13,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const finLens = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.018, 12)), rayLensMat);
+      finLens.position.set(0, 0.086, -0.12);
+      root.add(finLens);
+      const finDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0021, 6, 6)), energyGlowMat);
       finDot.position.set(0, 0.086, -0.12);
       root.add(finDot);
 
       const rayFlashMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: 0x3ef0a0, transparent: true, opacity: 0.94 })
       );
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.095, 0.22, 7)), rayFlashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.095, 0.22), rayFlashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: plasmaCore,
+        slideBaseZ: -0.03,
+      };
     }
 
     if (weaponId === 'lavalauncher') {
-      // Magma Mortar: heavy iron launcher tube, brass bands, glowing molten core
+      // Magma Mortar: heavy iron launcher tube, brass bands, glowing molten core, clean open U-channel front post
       const lavaGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff6a1a }));
 
       const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.11, 0.22)), woodMat);
@@ -1307,14 +1473,30 @@ export class AssetFactory {
       magmaChamber.position.set(0, 0.055, -0.18);
       root.add(magmaChamber);
 
-      const sight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.028, 0.032, 0.018)), brassMat);
-      sight.position.set(0, 0.112, -0.4);
-      root.add(sight);
+      // Open U-notch rear + open protective front ears with glowing molten bead at y = 0.111 (clear sightline!)
+      const lavaRearGeo = this.trackGeo(new THREE.BoxGeometry(0.008, 0.016, 0.016));
+      const lavaRearL = new THREE.Mesh(lavaRearGeo, brassMat);
+      lavaRearL.position.set(-0.018, 0.11, -0.04);
+      root.add(lavaRearL);
+      const lavaRearR = new THREE.Mesh(lavaRearGeo, brassMat);
+      lavaRearR.position.set(0.018, 0.11, -0.04);
+      root.add(lavaRearR);
+
+      const lavaEarGeo = this.trackGeo(new THREE.BoxGeometry(0.006, 0.02, 0.014));
+      const lavaEarL = new THREE.Mesh(lavaEarGeo, brassMat);
+      lavaEarL.position.set(-0.016, 0.109, -0.4);
+      root.add(lavaEarL);
+      const lavaEarR = new THREE.Mesh(lavaEarGeo, brassMat);
+      lavaEarR.position.set(0.016, 0.109, -0.4);
+      root.add(lavaEarR);
+      const lavaFrontPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.0045, 0.016, 0.008)), lavaGlowMat);
+      lavaFrontPost.position.set(0, 0.105, -0.4);
+      root.add(lavaFrontPost);
 
       const lavaFlashMat = this.trackMat(
         new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.95 })
       );
-      const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.28, 7)), lavaFlashMat);
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.14, 0.28), lavaFlashMat);
       muzzleFlash.rotation.x = -Math.PI / 2;
       muzzleFlash.position.copy(attachPoints.muzzlePoint);
       muzzleFlash.visible = false;
@@ -1348,6 +1530,8 @@ export class AssetFactory {
     drumAmmo.position.set(-0.07, -0.055, -0.06);
     root.add(drumAmmo);
 
+    const rotaryGroup = new THREE.Group();
+    rotaryGroup.position.set(0, 0.015, 0);
     const rotaryBarrelGeo = this.trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.48, 6));
     const offsets: [number, number][] = [
       [-0.028, 0.028],
@@ -1358,31 +1542,40 @@ export class AssetFactory {
     for (const [bx, by] of offsets) {
       const b = new THREE.Mesh(rotaryBarrelGeo, steelMat);
       b.rotation.x = Math.PI / 2;
-      b.position.set(bx, 0.015 + by, -0.4);
-      root.add(b);
+      b.position.set(bx, by, -0.4);
+      rotaryGroup.add(b);
     }
 
     const clampGeo = this.trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 10));
     const clampM = new THREE.Mesh(clampGeo, brassMat);
     clampM.rotation.x = Math.PI / 2;
-    clampM.position.set(0, 0.015, -0.38);
-    root.add(clampM);
+    clampM.position.set(0, 0, -0.38);
+    rotaryGroup.add(clampM);
 
     const clampF = new THREE.Mesh(clampGeo, brassMat);
     clampF.rotation.x = Math.PI / 2;
-    clampF.position.set(0, 0.015, -0.6);
-    root.add(clampF);
+    clampF.position.set(0, 0, -0.6);
+    rotaryGroup.add(clampF);
+    root.add(rotaryGroup);
 
     const chainFlashMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.94 })
     );
-    const muzzleFlash = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.12, 0.24, 6)), chainFlashMat);
+    const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.12, 0.24), chainFlashMat);
     muzzleFlash.rotation.x = -Math.PI / 2;
     muzzleFlash.position.copy(attachPoints.muzzlePoint);
     muzzleFlash.visible = false;
     root.add(muzzleFlash);
 
-    return { root, muzzleFlash, attachPoints, anchors };
+    return {
+      root,
+      muzzleFlash,
+      attachPoints,
+      anchors,
+      rotaryGroup,
+      magMesh: drumAmmo,
+      magBaseY: -0.055,
+    };
   }
 
   public createArena(): ArenaBuildResult {
@@ -1407,8 +1600,8 @@ export class AssetFactory {
     waterMesh.position.y = -0.75;
     group.add(waterMesh);
 
-    // 2. Courtyard Cobblestone Slab (x: -21..18, z: -21..21, top at y = 0)
-    const floorGeo = this.trackGeo(new THREE.BoxGeometry(39, 0.8, 42));
+    // 2. Courtyard Cobblestone Slab (x: -23..18, z: -23..23, top at y = 0)
+    const floorGeo = this.trackGeo(new THREE.BoxGeometry(41, 0.8, 46));
     const floorMat = this.trackMat(
       new THREE.MeshLambertMaterial({
         color: 0xffffff,
@@ -1417,7 +1610,7 @@ export class AssetFactory {
       })
     );
     const courtyardFloor = new THREE.Mesh(floorGeo, floorMat);
-    courtyardFloor.position.set(-1.5, -0.4, 0);
+    courtyardFloor.position.set(-2.5, -0.4, 0);
     group.add(courtyardFloor);
     collidableMeshes.push(courtyardFloor);
 
@@ -1444,9 +1637,9 @@ export class AssetFactory {
     );
     const stoneWallParts: THREE.BufferGeometry[] = [];
     const perimeterWalls: [number, number, number, number, number, number][] = [
-      [-1.5, 1.35, -21.1, 40.2, 2.7, 1.2], // North seawall
-      [-1.5, 1.35, 21.1, 40.2, 2.7, 1.2],  // South seawall
-      [-21.1, 1.35, 0, 1.2, 2.7, 43.4],    // West dock wall
+      [-2.5, 1.35, -23.1, 42.2, 2.7, 1.2], // North seawall
+      [-2.5, 1.35, 23.1, 42.2, 2.7, 1.2],  // South seawall
+      [-23.1, 1.35, 0, 1.2, 2.7, 47.4],    // West dock wall
     ];
     for (const [x, y, z, w, h, d] of perimeterWalls) {
       const g = new THREE.BoxGeometry(w, h, d);
@@ -1834,29 +2027,31 @@ export class AssetFactory {
       cap.dispose();
     }
 
-    // Armory roof slab + parapet battlements across 16m × 12m roof
+    // Armory roof slab + parapet battlements across 20m × 15m roof
     const roofGeo = new THREE.BoxGeometry(armoryW + 0.55, 0.28, armoryD + 0.55);
     roofGeo.translate(armoryCx, ab.height + 0.14, armoryCz);
     armoryParts.push(this.colorizeGeometry(roofGeo, 0x262d36));
     roofGeo.dispose();
 
     const battlementCoords: [number, number][] = [
-      [-6.2, ab.maxZ + 0.12],
-      [-3.2, ab.maxZ + 0.12],
+      [-8.0, ab.maxZ + 0.12],
+      [-4.0, ab.maxZ + 0.12],
       [0, ab.maxZ + 0.12],
-      [3.2, ab.maxZ + 0.12],
-      [6.2, ab.maxZ + 0.12],
-      [-6.2, ab.minZ - 0.12],
-      [-3.2, ab.minZ - 0.12],
+      [4.0, ab.maxZ + 0.12],
+      [8.0, ab.maxZ + 0.12],
+      [-8.0, ab.minZ - 0.12],
+      [-4.0, ab.minZ - 0.12],
       [0, ab.minZ - 0.12],
-      [3.2, ab.minZ - 0.12],
-      [6.2, ab.minZ - 0.12],
-      [ab.minX - 0.12, -4.0],
-      [ab.minX - 0.12, -0.5],
-      [ab.minX - 0.12, 3.0],
-      [ab.maxX + 0.12, -4.0],
-      [ab.maxX + 0.12, -0.5],
-      [ab.maxX + 0.12, 3.0],
+      [4.0, ab.minZ - 0.12],
+      [8.0, ab.minZ - 0.12],
+      [ab.minX - 0.12, -5.2],
+      [ab.minX - 0.12, -1.8],
+      [ab.minX - 0.12, 1.6],
+      [ab.minX - 0.12, 4.8],
+      [ab.maxX + 0.12, -5.2],
+      [ab.maxX + 0.12, -1.8],
+      [ab.maxX + 0.12, 1.6],
+      [ab.maxX + 0.12, 4.8],
     ];
     for (const [bx, bz] of battlementCoords) {
       const merlon = new THREE.BoxGeometry(0.85, 0.42, 0.35);
@@ -1865,7 +2060,7 @@ export class AssetFactory {
       merlon.dispose();
     }
 
-    // Expanded interior timber/slate floor (15.1m × 11.1m) + wooden wall weapon rack backboards
+    // Expanded interior timber/slate floor (19.1m × 14.1m) + wooden wall weapon rack backboards
     const armoryFloorGeo = new THREE.BoxGeometry(armoryW - 0.9, 0.04, armoryD - 0.9);
     armoryFloorGeo.translate(armoryCx, 0.015, armoryCz);
     armoryParts.push(this.colorizeGeometry(armoryFloorGeo, 0x352920));
@@ -1933,7 +2128,7 @@ export class AssetFactory {
 
     // Efficient faux Armory interior lighting: 3 bright MeshBasic ceiling light strips, 3 floor glow pools, + 1 merged wall-sconce batch (0 extra PointLights)
     const ceilingGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffe3a8 }));
-    const ceilingStripGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 0.08, 0.95));
+    const ceilingStripGeo = this.trackGeo(new THREE.BoxGeometry(3.1, 0.08, 1.0));
     const floorGlowMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: this.createWarmFloorGlowTexture(),
@@ -1942,8 +2137,8 @@ export class AssetFactory {
         depthWrite: false,
       })
     );
-    const floorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(5.8, 5.8));
-    const lightXs = [-4.2, 0, 4.2];
+    const floorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(6.8, 6.8));
+    const lightXs = [-5.5, 0, 5.5];
     for (const lx of lightXs) {
       const strip = new THREE.Mesh(ceilingStripGeo, ceilingGlowMat);
       strip.position.set(lx, ab.height - 0.06, armoryCz);
@@ -1957,16 +2152,16 @@ export class AssetFactory {
 
     // Eye-level warm brass wall sconces inside the Armory (batched into 1 glow mesh + 1 bracket mesh)
     const sconceConfigs: { x: number; z: number; axis: 'x' | 'z' }[] = [
-      { x: -1.65, z: ab.maxZ - 0.51, axis: 'x' },
-      { x: 1.65, z: ab.maxZ - 0.51, axis: 'x' },
-      { x: -6.7, z: ab.maxZ - 0.51, axis: 'x' },
-      { x: 6.7, z: ab.maxZ - 0.51, axis: 'x' },
-      { x: -1.65, z: ab.minZ + 0.51, axis: 'x' },
-      { x: 1.65, z: ab.minZ + 0.51, axis: 'x' },
-      { x: ab.minX + 0.51, z: -3.2, axis: 'z' },
-      { x: ab.minX + 0.51, z: 0.9, axis: 'z' },
-      { x: ab.maxX - 0.51, z: -2.2, axis: 'z' },
-      { x: ab.maxX - 0.51, z: 2.8, axis: 'z' },
+      { x: -1.8, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: 1.8, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: -8.3, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: 8.3, z: ab.maxZ - 0.51, axis: 'x' },
+      { x: -1.8, z: ab.minZ + 0.51, axis: 'x' },
+      { x: 1.8, z: ab.minZ + 0.51, axis: 'x' },
+      { x: ab.minX + 0.51, z: -4.1, axis: 'z' },
+      { x: ab.minX + 0.51, z: 1.2, axis: 'z' },
+      { x: ab.maxX - 0.51, z: -2.6, axis: 'z' },
+      { x: ab.maxX - 0.51, z: 3.4, axis: 'z' },
     ];
     const sconceGlowParts: THREE.BufferGeometry[] = [];
     const sconceBracketParts: THREE.BufferGeometry[] = [];
@@ -2141,11 +2336,11 @@ export class AssetFactory {
     const flameGeo = this.trackGeo(new THREE.OctahedronGeometry(0.14, 0));
     const lanternPostParts: THREE.BufferGeometry[] = [];
     const lanternCoords: [number, number][] = [
-      [-19.2, -19.2],
-      [15.8, -19.2],
-      [-19.2, 19.2],
-      [15.8, 19.2],
-      [-9.2, 5.2],
+      [-21.0, -21.0],
+      [15.8, -21.0],
+      [-21.0, 21.0],
+      [15.8, 21.0],
+      [-11.2, 6.2],
       [16.8, -3.5],
       [16.8, 3.5],
       [34.5, -5.8],

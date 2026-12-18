@@ -1,9 +1,11 @@
 import { WeaponId } from './config';
+import { WorldSurfaceKind } from './hitboxes';
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private lastTurretShotTime = 0;
+  private lastSurfaceImpactTime = 0;
   public muted = false;
 
   private ensureContext(): AudioContext | null {
@@ -270,6 +272,58 @@ export class AudioEngine {
       ping.start(dropT);
       ping.stop(dropT + 0.055);
     }
+
+    // Layer 7: Subtle courtyard acoustic tail reflection & supersonic crack (skip rapid chaingun to save voices)
+    if (weaponId !== 'chaingun') {
+      const isHeavyTail =
+        weaponId === 'sniper' ||
+        weaponId === 'shotgun' ||
+        weaponId === 'lavalauncher' ||
+        weaponId === 'flintlock';
+      const tailDur =
+        weaponId === 'sniper'
+          ? 0.28
+          : weaponId === 'shotgun' || weaponId === 'lavalauncher'
+          ? 0.24
+          : weaponId === 'flintlock'
+          ? 0.2
+          : 0.15;
+      const tailGainVal =
+        weaponId === 'smg' || weaponId === 'raygun' ? 0.028 : isHeavyTail ? 0.055 : 0.038;
+
+      const tail = ctx.createBufferSource();
+      tail.buffer = this.noiseBuffer;
+      const tailFilter = ctx.createBiquadFilter();
+      tailFilter.type = 'bandpass';
+      tailFilter.frequency.setValueAtTime(
+        weaponId === 'raygun' ? 1450 : weaponId === 'smg' ? 980 : 640 * jitter,
+        now + 0.025
+      );
+      tailFilter.frequency.exponentialRampToValueAtTime(240, now + tailDur);
+      tailFilter.Q.value = 0.85;
+
+      const tailGain = ctx.createGain();
+      tailGain.gain.setValueAtTime(0.001, now + 0.02);
+      tailGain.gain.linearRampToValueAtTime(tailGainVal, now + 0.045);
+      tailGain.gain.exponentialRampToValueAtTime(0.001, now + tailDur);
+      tail.connect(tailFilter).connect(tailGain).connect(ctx.destination);
+      tail.start(now + 0.02);
+      tail.stop(now + tailDur + 0.02);
+
+      // Supersonic high-velocity ballistic whip for Kraken Sniper Rifle
+      if (weaponId === 'sniper') {
+        const whip = ctx.createOscillator();
+        const whipGain = ctx.createGain();
+        whip.type = 'sawtooth';
+        whip.frequency.setValueAtTime(3200 * jitter, now + 0.014);
+        whip.frequency.exponentialRampToValueAtTime(620, now + 0.095);
+        whipGain.gain.setValueAtTime(0.065, now + 0.014);
+        whipGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        whip.connect(whipGain).connect(ctx.destination);
+        whip.start(now + 0.014);
+        whip.stop(now + 0.11);
+      }
+    }
   }
 
   public playTurretShot(): void {
@@ -392,6 +446,35 @@ export class AudioEngine {
     osc.stop(now + 0.17);
   }
 
+  public playDoorAutoLatch(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Soft pneumatic close thud + crisp mechanical latch click
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(160, now);
+    thud.frequency.exponentialRampToValueAtTime(68, now + 0.09);
+    tGain.gain.setValueAtTime(0.11, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    thud.connect(tGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.11);
+
+    const latch = ctx.createOscillator();
+    const lGain = ctx.createGain();
+    latch.type = 'square';
+    latch.frequency.setValueAtTime(780, now + 0.045);
+    latch.frequency.exponentialRampToValueAtTime(420, now + 0.075);
+    lGain.gain.setValueAtTime(0.055, now + 0.045);
+    lGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    latch.connect(lGain).connect(ctx.destination);
+    latch.start(now + 0.045);
+    latch.stop(now + 0.085);
+  }
+
   public playPlankSnap(): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
@@ -480,17 +563,43 @@ export class AudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
+    // Dual-harmonic crisp skull ping + brief crunch accent
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(1480, now);
-    osc.frequency.exponentialRampToValueAtTime(1960, now + 0.05);
-
+    osc.frequency.exponentialRampToValueAtTime(2020, now + 0.045);
     gain.gain.setValueAtTime(0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain).connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.19);
+
+    const overtone = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    overtone.type = 'triangle';
+    overtone.frequency.setValueAtTime(2220, now + 0.005);
+    overtone.frequency.exponentialRampToValueAtTime(2950, now + 0.05);
+    oGain.gain.setValueAtTime(0.08, now + 0.005);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    overtone.connect(oGain).connect(ctx.destination);
+    overtone.start(now + 0.005);
+    overtone.stop(now + 0.13);
+
+    if (this.noiseBuffer) {
+      const crunch = ctx.createBufferSource();
+      crunch.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1650, now);
+      filter.Q.value = 1.8;
+      const cGain = ctx.createGain();
+      cGain.gain.setValueAtTime(0.11, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      crunch.connect(filter).connect(cGain).connect(ctx.destination);
+      crunch.start(now);
+      crunch.stop(now + 0.05);
+    }
   }
 
   public playBodyHit(): void {
@@ -500,13 +609,79 @@ export class AudioEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(65, now + 0.06);
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.exponentialRampToValueAtTime(60, now + 0.062);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
     osc.connect(gain).connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.07);
+    osc.stop(now + 0.075);
+
+    const snap = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    snap.type = 'square';
+    snap.frequency.setValueAtTime(680, now);
+    snap.frequency.exponentialRampToValueAtTime(240, now + 0.025);
+    sGain.gain.setValueAtTime(0.035, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+    snap.connect(sGain).connect(ctx.destination);
+    snap.start(now);
+    snap.stop(now + 0.032);
+  }
+
+  public playSurfaceImpact(surface: WorldSurfaceKind): void {
+    if (surface === 'none') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now >= this.lastSurfaceImpactTime && now - this.lastSurfaceImpactTime < 0.035) {
+      return;
+    }
+    this.lastSurfaceImpactTime = now;
+
+    const jitter = 0.92 + Math.random() * 0.16;
+    if (surface === 'metal') {
+      const ping = ctx.createOscillator();
+      const gain = ctx.createGain();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(2600 * jitter, now);
+      ping.frequency.exponentialRampToValueAtTime(1780, now + 0.075);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      ping.connect(gain).connect(ctx.destination);
+      ping.start(now);
+      ping.stop(now + 0.09);
+      return;
+    }
+
+    if (surface === 'wood') {
+      const knock = ctx.createOscillator();
+      const gain = ctx.createGain();
+      knock.type = 'triangle';
+      knock.frequency.setValueAtTime(235 * jitter, now);
+      knock.frequency.exponentialRampToValueAtTime(90, now + 0.055);
+      gain.gain.setValueAtTime(0.085, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+      knock.connect(gain).connect(ctx.destination);
+      knock.start(now);
+      knock.stop(now + 0.068);
+      return;
+    }
+
+    if (this.noiseBuffer) {
+      const chip = ctx.createBufferSource();
+      chip.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400 * jitter, now);
+      filter.Q.value = 1.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.065, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      chip.connect(filter).connect(gain).connect(ctx.destination);
+      chip.start(now);
+      chip.stop(now + 0.05);
+    }
   }
 
   public playFoghornRoundStart(): void {
@@ -903,6 +1078,51 @@ export class AudioEngine {
       osc.start(t);
       osc.stop(t + 0.08);
     }
+  }
+
+  public playRiotShieldBash(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    // Heavy metallic shield-slam body thud
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(148 * jitter, now);
+    thud.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+    tGain.gain.setValueAtTime(0.28, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    thud.connect(tGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.16);
+
+    // Steel plate clang overtone
+    const plate = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    plate.type = 'square';
+    plate.frequency.setValueAtTime(420 * jitter, now);
+    plate.frequency.exponentialRampToValueAtTime(195, now + 0.09);
+    pGain.gain.setValueAtTime(0.095, now);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    plate.connect(pGain).connect(ctx.destination);
+    plate.start(now);
+    plate.stop(now + 0.11);
+
+    // Short filtered impact punch burst
+    const burst = ctx.createBufferSource();
+    burst.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920 * jitter, now);
+    filter.Q.value = 1.4;
+    const bGain = ctx.createGain();
+    bGain.gain.setValueAtTime(0.16, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    burst.connect(filter).connect(bGain).connect(ctx.destination);
+    burst.start(now);
+    burst.stop(now + 0.09);
   }
 
   public dispose(): void {

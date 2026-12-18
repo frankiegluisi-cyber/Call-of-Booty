@@ -9,9 +9,11 @@ export const ARMORY_DOOR_CONFIG = {
   maxHp: 30,          // 30 consecutive zombie hits to break down
   repairDelay: 3.0,   // Seconds without damage before auto-repair begins
   repairRate: 10.0,   // HP repaired per second once delay elapses
+  autoCloseDelayS: CONFIG.ARMORY_DOOR_AUTO_CLOSE_DELAY_S,   // 1.1s clearance delay
+  swingDurationS: CONFIG.ARMORY_DOOR_SWING_DURATION_S,    // 0.45s smooth door swing
   doorWidth: 2.0,
   doorHeight: 2.6,
-  wallHeight: 4.2,
+  wallHeight: CONFIG.ARMORY_BOUNDS.height,
   doorThickness: 0.24,
   viewportMinY: 1.05,
   viewportMaxY: 1.65,
@@ -31,7 +33,7 @@ export const ARMORY_WINDOW_CONFIG = {
   openingHeight: 1.2,           // Clear 1.2m tall opening
   sillY: 0.95,                  // Waist-high sill
   lintelY: 2.15,                // 0.95 + 1.20
-  wallHeight: 4.2,
+  wallHeight: CONFIG.ARMORY_BOUNDS.height,
   thickness: 0.45,              // Matches Armory wall thickness
   repairRange: 2.4,
   boardRipIntervalS: CONFIG.WINDOW_BOARD_RIP_S,
@@ -62,6 +64,8 @@ export interface ArmoryDoorState {
   broken: boolean;
   timeSinceLastDamage: number;
   hitFlashTimer: number;
+  autoCloseClearTimer: number;
+  openProgress: number;
   currentAngle: number;
 }
 
@@ -108,6 +112,8 @@ export function createInitialArmoryDoors(): ArmoryDoorState[] {
     broken: false,
     timeSinceLastDamage: ARMORY_DOOR_CONFIG.repairDelay,
     hitFlashTimer: 0,
+    autoCloseClearTimer: 0,
+    openProgress: 0,
     currentAngle: 0,
   }));
 }
@@ -145,12 +151,14 @@ export function unlockArmoryDoor(door: ArmoryDoorState): void {
     door.isOpen = true;
     door.broken = false;
     door.hp = door.maxHp;
+    door.autoCloseClearTimer = 0;
   }
 }
 
 export function toggleArmoryDoor(door: ArmoryDoorState): boolean {
   if (!door.unlocked || door.broken) return false;
   door.isOpen = !door.isOpen;
+  door.autoCloseClearTimer = 0;
   return true;
 }
 
@@ -180,11 +188,53 @@ export function repairArmoryWindowBoard(win: ArmoryWindowState, count = 1): bool
   return true;
 }
 
+export interface DoorAutoCloseRiotActor {
+  lifecycle: 'inactive' | 'active' | 'arming';
+  x: number;
+  z: number;
+  doorClearanceMode?: boolean;
+}
+
+export function isArmoryDoorwayKeepOpenNeeded(
+  door: ArmoryDoorState,
+  playerX: number,
+  playerZ: number,
+  riotNpcs?: readonly DoorAutoCloseRiotActor[]
+): boolean {
+  if (Math.abs(playerX - door.x) <= 1.45 && Math.abs(playerZ - door.z) <= 1.45) {
+    return true;
+  }
+  if (!riotNpcs) return false;
+  const playerIn = isInsideArmory(playerX, playerZ);
+  for (let i = 0; i < riotNpcs.length; i++) {
+    const npc = riotNpcs[i];
+    if (npc.lifecycle === 'inactive') continue;
+    if (Math.abs(npc.x - door.x) <= 1.55 && Math.abs(npc.z - door.z) <= 1.55) {
+      return true;
+    }
+    if (npc.doorClearanceMode) {
+      return true;
+    }
+    // Keep open while a living partner is still crossing from the opposite side to follow the player
+    if (isInsideArmory(npc.x, npc.z) !== playerIn) {
+      const dx = npc.x - door.x;
+      const dz = npc.z - door.z;
+      if (dx * dx + dz * dz <= 5.5 * 5.5) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function stepArmoryDoors(
   doors: ArmoryDoorState[],
   dt: number,
-  doorwayBlockedFlags?: readonly boolean[]
+  doorwayBlockedFlags?: readonly boolean[],
+  doorwayKeepOpenFlags?: readonly boolean[],
+  onDoorAutoClosed?: (doorIndex: number) => void
 ): void {
+  const swingStep = dt / Math.max(0.05, ARMORY_DOOR_CONFIG.swingDurationS);
   for (let i = 0; i < doors.length; i++) {
     const d = doors[i];
     if (d.hitFlashTimer > 0) {
@@ -200,11 +250,32 @@ export function stepArmoryDoors(
     if (d.broken && d.hp >= d.maxHp && !(doorwayBlockedFlags && doorwayBlockedFlags[i])) {
       d.broken = false;
       d.isOpen = false;
+      d.autoCloseClearTimer = 0;
     }
 
-    const targetAngle = !d.broken && d.isOpen ? d.swingDir * ARMORY_DOOR_CONFIG.swingAngle : 0;
-    const lerpAlpha = 1 - Math.exp(-ARMORY_DOOR_CONFIG.swingSpeed * dt);
-    d.currentAngle += (targetAngle - d.currentAngle) * lerpAlpha;
+    if (d.unlocked && d.isOpen && !d.broken) {
+      if (doorwayKeepOpenFlags && doorwayKeepOpenFlags[i]) {
+        d.autoCloseClearTimer = 0;
+      } else if (doorwayKeepOpenFlags) {
+        d.autoCloseClearTimer += dt;
+        if (d.autoCloseClearTimer >= ARMORY_DOOR_CONFIG.autoCloseDelayS) {
+          d.isOpen = false;
+          d.autoCloseClearTimer = 0;
+          onDoorAutoClosed?.(i);
+        }
+      }
+    } else {
+      d.autoCloseClearTimer = 0;
+    }
+
+    const targetProg = !d.broken && d.isOpen ? 1 : 0;
+    if (d.openProgress < targetProg) {
+      d.openProgress = Math.min(targetProg, d.openProgress + swingStep);
+    } else if (d.openProgress > targetProg) {
+      d.openProgress = Math.max(targetProg, d.openProgress - swingStep);
+    }
+    const smooth = d.openProgress * d.openProgress * (3 - 2 * d.openProgress);
+    d.currentAngle = d.swingDir * ARMORY_DOOR_CONFIG.swingAngle * smooth;
   }
 }
 
@@ -487,55 +558,41 @@ export function computeArmorySteerTarget(
   }
 
   const ab = CONFIG.ARMORY_BOUNDS;
-  const cornerX = ab.maxX + 0.95; // 8.95
-  const cornerNegX = ab.minX - 0.95; // -8.95
-  const cornerPosZ = ab.maxZ + 0.95; // 6.45
-  const cornerNegZ = ab.minZ - 0.95; // -7.45
+  const cornerX = ab.maxX + 0.95; // 10.95
+  const cornerNegX = ab.minX - 0.95; // -10.95
+  const cornerPosZ = ab.maxZ + 0.95; // 7.95
+  const cornerNegZ = ab.minZ - 0.95; // -8.95
 
   if (playerIn && !rombieIn) {
-    // Evaluate all breach routes: doors + converted boarded windows,
-    // distributing exterior zombies across open doors, unboarded windows, and boarded windows without clustering.
-    let bestRouteKind: 'door' | 'window' = 'door';
-    let bestIdx = 0;
-    let bestScore = Infinity;
+    // Exterior zombies NEVER target or stop at the Armory main door/doorway:
+    // route exclusively to the East and North boarded windows, balanced cleanly across both.
+    if (windows.length > 0) {
+      let bestIdx = 0;
+      let bestScore = Infinity;
+      const preferredSlot = Math.abs(zombieIndex) % windows.length;
 
-    const totalRoutes = doors.length + windows.length;
-    const preferredSlot = totalRoutes > 0 ? Math.abs(zombieIndex) % totalRoutes : 0;
-
-    for (let i = 0; i < doors.length; i++) {
-      const d = doors[i];
-      const dist = Math.hypot(rx - d.x, rz - d.z);
-      const passable = d.isOpen || d.broken;
-      const weight = passable ? 0.34 : 1.0;
-      const slotBias = i === preferredSlot ? -2.2 : 0;
-      const score = dist * weight + slotBias;
-      if (score < bestScore) {
-        bestScore = score;
-        bestRouteKind = 'door';
-        bestIdx = i;
+      for (let i = 0; i < windows.length; i++) {
+        const w = windows[i];
+        const dist = Math.hypot(rx - w.exteriorX, rz - w.exteriorZ);
+        const unboarded = w.boardsRemaining === 0;
+        const weight = unboarded ? 0.55 : 0.9;
+        const slotBias = i === preferredSlot ? -8.5 : 0;
+        const score = dist * weight + slotBias;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
       }
-    }
 
-    for (let i = 0; i < windows.length; i++) {
-      const w = windows[i];
-      const dist = Math.hypot(rx - w.exteriorX, rz - w.exteriorZ);
-      const unboarded = w.boardsRemaining === 0;
-      const weight = unboarded ? 0.45 : 0.88;
-      const routeSlot = doors.length + i;
-      const slotBias = routeSlot === preferredSlot ? -2.2 : 0;
-      const score = dist * weight + slotBias;
-      if (score < bestScore) {
-        bestScore = score;
-        bestRouteKind = 'window';
-        bestIdx = i;
-      }
-    }
-
-    if (bestRouteKind === 'window' && windows[bestIdx]) {
       const w = windows[bestIdx];
       if (w.axis === 'z') {
-        // East window (x = 7.775, z = -0.5)
-        if (rx < ab.maxX - 0.35) {
+        // East window (x = 9.775, z = -0.5)
+        if (rx < ab.minX + 0.25 && rz > ab.minZ - 0.2 && rz < ab.maxZ + 0.2) {
+          out.x = cornerNegX;
+          out.z = rz >= w.z ? cornerPosZ : cornerNegZ;
+          return out;
+        }
+        if (rx < ab.maxX + 0.15) {
           out.x = cornerX;
           out.z = rz >= w.z ? cornerPosZ : cornerNegZ;
           return out;
@@ -544,10 +601,13 @@ export function computeArmorySteerTarget(
         out.z = w.exteriorZ;
         return out;
       } else {
-        // North window (x = 0, z = -6.275)
-        const besideSideWall = Math.abs(rx) > ab.maxX - 0.4 && rz > ab.minZ - 0.35;
-        const oppositeSide = rz > ab.maxZ - 0.1;
-        if (besideSideWall || oppositeSide) {
+        // North window (x = 0, z = -7.775)
+        if (rz > ab.maxZ - 0.2 && Math.abs(rx) < ab.maxX + 0.35) {
+          out.x = rx >= 0 ? cornerX : cornerNegX;
+          out.z = cornerPosZ;
+          return out;
+        }
+        if (rz > ab.minZ - 0.15) {
           out.x = rx >= 0 ? cornerX : cornerNegX;
           out.z = cornerNegZ;
           return out;
@@ -557,43 +617,15 @@ export function computeArmorySteerTarget(
         return out;
       }
     }
-
-    const targetDoor = doors[bestIdx];
-    if (targetDoor) {
-      if (targetDoor.axis === 'x') {
-        const isSouth = targetDoor.z > 0;
-        const besideSideWall =
-          Math.abs(rx) > ab.maxX - 0.4 &&
-          ((isSouth && rz < ab.maxZ + 0.35) || (!isSouth && rz > ab.minZ - 0.35));
-        const oppositeSide =
-          (isSouth && rz < ab.minZ + 0.1) || (!isSouth && rz > ab.maxZ - 0.1);
-        if (besideSideWall || oppositeSide) {
-          out.x = rx >= 0 ? cornerX : cornerNegX;
-          out.z = isSouth ? cornerPosZ : cornerNegZ;
-          return out;
-        }
-        out.x = targetDoor.x;
-        out.z = targetDoor.z + (isSouth ? 0.55 : -0.55);
-        return out;
-      } else {
-        if (rx < ab.maxX - 0.35) {
-          out.x = cornerX;
-          out.z = rz >= targetDoor.z ? cornerPosZ : cornerNegZ;
-          return out;
-        }
-        out.x = targetDoor.x + 0.55;
-        out.z = targetDoor.z;
-        return out;
-      }
-    }
   }
 
-  // Zombie inside Armory while player is outside: exit straight through passable doorway or nearest door
-  let exitDoor = doors[0];
+  // Zombie inside Armory while player is outside: exit straight through passable doorway
+  let exitDoor: ArmoryDoorState | undefined;
   let bestExitDist = Infinity;
   for (let i = 0; i < doors.length; i++) {
     const d = doors[i];
-    const dist = Math.hypot(rx - d.x, rz - d.z) * (d.isOpen || d.broken ? 0.3 : 1);
+    if (!d.isOpen && !d.broken) continue;
+    const dist = Math.hypot(rx - d.x, rz - d.z);
     if (dist < bestExitDist) {
       bestExitDist = dist;
       exitDoor = d;
@@ -643,6 +675,7 @@ export class ArmoryDoorSystem {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly doorwayBlockedScratch: boolean[] = [false];
+  private readonly doorwayKeepOpenScratch: boolean[] = [false];
 
   constructor(scene: THREE.Scene) {
     this.group.name = 'ArmoryDoorsGroup';
@@ -825,7 +858,7 @@ export class ArmoryDoorSystem {
       });
     }
 
-    // 2. Build Converted Boarded Armory Windows (East & North secondary openings)
+    // 2. Build Polished Architectural Boarded Armory Windows (East & North secondary openings)
     const winSpan = ARMORY_WINDOW_CONFIG.frameSpan;
     const winOpenW = ARMORY_WINDOW_CONFIG.openingWidth;
     const winSillY = ARMORY_WINDOW_CONFIG.sillY;
@@ -834,9 +867,18 @@ export class ArmoryDoorSystem {
     const winWallThick = ARMORY_WINDOW_CONFIG.thickness;
     const jambW = (winSpan - winOpenW) * 0.5; // 0.20m each side
 
-    // Merged stone frame around 1.6m x 1.2m clear opening
+    // Merged beveled stone frame around clear 1.6m x 1.2m opening
     const sillStoneGeo = new THREE.BoxGeometry(winSpan, winSillY, winWallThick);
     sillStoneGeo.translate(0, winSillY * 0.5, 0);
+
+    const sillPlinthGeo = new THREE.BoxGeometry(winSpan + 0.08, 0.44, winWallThick + 0.08);
+    sillPlinthGeo.translate(0, 0.22, 0);
+
+    // Beveled projecting stone sill ledge + lower chamfer lip
+    const sillLedgeGeo = new THREE.BoxGeometry(winOpenW + 0.28, 0.085, winWallThick + 0.18);
+    sillLedgeGeo.translate(0, winSillY - 0.025, 0);
+    const sillChamferGeo = new THREE.BoxGeometry(winOpenW + 0.2, 0.055, winWallThick + 0.12);
+    sillChamferGeo.translate(0, winSillY - 0.09, 0);
 
     const lintelStoneGeo = new THREE.BoxGeometry(
       winSpan,
@@ -845,47 +887,73 @@ export class ArmoryDoorSystem {
     );
     lintelStoneGeo.translate(0, winLintelY + (wallH - winLintelY) * 0.5, 0);
 
+    // Outer stone corner trim accents flanking the frame
+    const cornerAccentGeoL = new THREE.BoxGeometry(0.11, winOpenH + 0.22, winWallThick + 0.1);
+    cornerAccentGeoL.translate(-(winOpenW * 0.5 + 0.15), winSillY + winOpenH * 0.5, 0);
+    const cornerAccentGeoR = new THREE.BoxGeometry(0.11, winOpenH + 0.22, winWallThick + 0.1);
+    cornerAccentGeoR.translate(winOpenW * 0.5 + 0.15, winSillY + winOpenH * 0.5, 0);
+
     const winJambLGeo = new THREE.BoxGeometry(jambW, winOpenH, winWallThick);
     winJambLGeo.translate(-(winOpenW * 0.5 + jambW * 0.5), winSillY + winOpenH * 0.5, 0);
 
     const winJambRGeo = new THREE.BoxGeometry(jambW, winOpenH, winWallThick);
     winJambRGeo.translate(winOpenW * 0.5 + jambW * 0.5, winSillY + winOpenH * 0.5, 0);
 
-    const winStoneGeo = mergeGeometries(
-      [sillStoneGeo, lintelStoneGeo, winJambLGeo, winJambRGeo],
-      false
-    );
-    sillStoneGeo.dispose();
-    lintelStoneGeo.dispose();
-    winJambLGeo.dispose();
-    winJambRGeo.dispose();
+    const stoneParts: THREE.BufferGeometry[] = [
+      sillStoneGeo,
+      sillPlinthGeo,
+      sillLedgeGeo,
+      sillChamferGeo,
+      lintelStoneGeo,
+      cornerAccentGeoL,
+      cornerAccentGeoR,
+      winJambLGeo,
+      winJambRGeo,
+    ];
+    const winStoneGeo = mergeGeometries(stoneParts, false);
+    for (let s = 0; s < stoneParts.length; s++) stoneParts[s].dispose();
     this.geometries.push(winStoneGeo);
 
-    // Merged timber sill cap + lintel beam + side trim
-    const sillCapGeo = new THREE.BoxGeometry(winOpenW + 0.16, 0.07, winWallThick + 0.08);
-    sillCapGeo.translate(0, winSillY - 0.015, 0);
-    const lintelTimberGeo = new THREE.BoxGeometry(winOpenW + 0.22, 0.09, winWallThick + 0.08);
-    lintelTimberGeo.translate(0, winLintelY + 0.02, 0);
-    const trimJambLGeo = new THREE.BoxGeometry(0.08, winOpenH + 0.04, winWallThick + 0.06);
+    // Merged heavy timber sill cap, recessed side jamb reveals, header lintel + corbels & 6 plank-seating brackets
+    const plankOffsetsY = [1.05, 1.24, 1.43, 1.62, 1.81, 2.00];
+    const sillCapGeo = new THREE.BoxGeometry(winOpenW + 0.16, 0.05, winWallThick + 0.09);
+    sillCapGeo.translate(0, winSillY + 0.015, 0);
+    const lintelTimberGeo = new THREE.BoxGeometry(winOpenW + 0.34, 0.11, winWallThick + 0.14);
+    lintelTimberGeo.translate(0, winLintelY + 0.045, 0);
+    const corbelLGeo = new THREE.BoxGeometry(0.14, 0.12, winWallThick + 0.12);
+    corbelLGeo.translate(-(winOpenW * 0.5 + 0.06), winLintelY - 0.04, 0);
+    const corbelRGeo = new THREE.BoxGeometry(0.14, 0.12, winWallThick + 0.12);
+    corbelRGeo.translate(winOpenW * 0.5 + 0.06, winLintelY - 0.04, 0);
+    const trimJambLGeo = new THREE.BoxGeometry(0.075, winOpenH + 0.02, winWallThick + 0.06);
     trimJambLGeo.translate(-(winOpenW * 0.5 + 0.02), winSillY + winOpenH * 0.5, 0);
-    const trimJambRGeo = new THREE.BoxGeometry(0.08, winOpenH + 0.04, winWallThick + 0.06);
+    const trimJambRGeo = new THREE.BoxGeometry(0.075, winOpenH + 0.02, winWallThick + 0.06);
     trimJambRGeo.translate(winOpenW * 0.5 + 0.02, winSillY + winOpenH * 0.5, 0);
 
-    const winTrimGeo = mergeGeometries(
-      [sillCapGeo, lintelTimberGeo, trimJambLGeo, trimJambRGeo],
-      false
-    );
-    sillCapGeo.dispose();
-    lintelTimberGeo.dispose();
-    trimJambLGeo.dispose();
-    trimJambRGeo.dispose();
+    const trimParts: THREE.BufferGeometry[] = [
+      sillCapGeo,
+      lintelTimberGeo,
+      corbelLGeo,
+      corbelRGeo,
+      trimJambLGeo,
+      trimJambRGeo,
+    ];
+    for (let b = 0; b < plankOffsetsY.length; b++) {
+      const seatZ = b % 2 === 0 ? 0.155 : -0.155;
+      const bracketL = new THREE.BoxGeometry(0.09, 0.095, 0.095);
+      bracketL.translate(-(winOpenW * 0.5 + 0.015), plankOffsetsY[b], seatZ);
+      const bracketR = new THREE.BoxGeometry(0.09, 0.095, 0.095);
+      bracketR.translate(winOpenW * 0.5 + 0.015, plankOffsetsY[b], seatZ);
+      trimParts.push(bracketL, bracketR);
+    }
+
+    const winTrimGeo = mergeGeometries(trimParts, false);
+    for (let tIdx = 0; tIdx < trimParts.length; tIdx++) trimParts[tIdx].dispose();
     this.geometries.push(winTrimGeo);
 
     // Single shared plank geometry reused across all 6 boards x 2 windows (zero runtime allocation)
     const plankGeo = new THREE.BoxGeometry(winOpenW + 0.14, 0.125, 0.055);
     this.geometries.push(plankGeo);
 
-    const plankOffsetsY = [1.05, 1.24, 1.43, 1.62, 1.81, 2.00];
     const plankAnglesZ = [0.045, -0.05, 0.03, -0.04, 0.05, -0.035];
     const plankOffsetsZ = [0.16, -0.15, 0.14, -0.16, 0.15, -0.14];
 
@@ -1048,7 +1116,9 @@ export class ArmoryDoorSystem {
     camera: THREE.Camera,
     playerX: number,
     playerZ: number,
-    rombies: ReadonlyArray<{ active: boolean; isDying: boolean; x: number; z: number }>
+    rombies: ReadonlyArray<{ active: boolean; isDying: boolean; x: number; z: number }>,
+    riotNpcs?: readonly DoorAutoCloseRiotActor[],
+    onDoorAutoClosed?: (doorIndex: number) => void
   ): void {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
@@ -1073,9 +1143,21 @@ export class ArmoryDoorSystem {
         }
       }
       this.doorwayBlockedScratch[i] = occupied;
+      this.doorwayKeepOpenScratch[i] = isArmoryDoorwayKeepOpenNeeded(
+        d,
+        playerX,
+        playerZ,
+        riotNpcs
+      );
     }
 
-    stepArmoryDoors(this.doors, dt, this.doorwayBlockedScratch);
+    stepArmoryDoors(
+      this.doors,
+      dt,
+      this.doorwayBlockedScratch,
+      this.doorwayKeepOpenScratch,
+      onDoorAutoClosed
+    );
 
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];

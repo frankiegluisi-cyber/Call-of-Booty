@@ -451,6 +451,11 @@ export class RombieAI {
         continue;
       }
 
+      // Decrement Riot Shield Bash stun timer cleanly
+      if (r.stunTimer > 0) {
+        r.stunTimer = Math.max(0, r.stunTimer - dt);
+      }
+
       // Smooth velocity damping
       const lerpAlpha = 1 - Math.exp(-10 * dt);
       r.vx += (r.targetVx - r.vx) * lerpAlpha;
@@ -549,6 +554,9 @@ export class RombieAI {
         const k = r.staggerTimer / 0.18;
         r.rig.bodyPivot.rotation.x = basePitch + r.staggerPitch * k;
         r.rig.bodyPivot.rotation.z = sway * 0.08 + r.staggerRoll * k;
+      } else if (r.stunTimer > 0) {
+        const stunLean = Math.min(1, r.stunTimer / 0.6);
+        r.rig.bodyPivot.rotation.x = basePitch - 0.28 * stunLean;
       } else {
         r.rig.bodyPivot.rotation.x = basePitch;
       }
@@ -619,6 +627,23 @@ export class RombieAI {
         continue;
       }
 
+      if (r.stunTimer > 0) {
+        r.attackState = 'chase';
+        r.isWindingUp = false;
+        r.attackStateTimer = 0;
+        r.targetVx = 0;
+        r.targetVz = 0;
+        r.targetBarricadeIndex = -1;
+        r.targetDoorIndex = -1;
+        r.targetWindowIndex = -1;
+        r.rig.flashMaterial.emissive.setHex(0x000000);
+        r.stuckTimer = 0;
+        r.unstuckCheckAccum = 0;
+        r.lastCheckX = r.x;
+        r.lastCheckZ = r.z;
+        continue;
+      }
+
       if (r.attackCooldown > 0) r.attackCooldown = Math.max(0, r.attackCooldown - aiDt);
 
       const activeRiotTarget =
@@ -644,10 +669,6 @@ export class RombieAI {
       );
 
       const rombieInArmory = isInsideArmory(r.x, r.z);
-      const blockingDoorIdx =
-        targetInArmory !== rombieInArmory
-          ? armory.findBlockingDoor(r.x, r.z, ROMBIE_AI_CONFIG.radius)
-          : -1;
       const approachingWinIdx =
         !rombieInArmory && targetInArmory
           ? armory.findApproachingWindow(r.x, r.z, ROMBIE_AI_CONFIG.radius)
@@ -679,10 +700,9 @@ export class RombieAI {
         r.lastCheckZ = r.z;
         r.attackStateTimer -= aiDt;
 
-        // Slight forward lunge boost when swinging at player; hold steady when smashing barricade/door/window/riot shield
+        // Slight forward lunge boost when swinging at player; hold steady when smashing barricade/window/riot shield
         if (
           r.targetBarricadeIndex >= 0 ||
-          r.targetDoorIndex >= 0 ||
           r.targetWindowIndex >= 0 ||
           activeRiotTarget
         ) {
@@ -709,16 +729,6 @@ export class RombieAI {
             );
             callbacks.onBarricadeHit?.(broken, bx, bz);
             r.targetBarricadeIndex = -1;
-          } else if (r.targetDoorIndex >= 0) {
-            const door = armory.doors[r.targetDoorIndex];
-            const dx = door ? door.x : r.x;
-            const dz = door ? door.z : r.z;
-            const broken = armory.damageDoor(
-              r.targetDoorIndex,
-              ROMBIE_AI_CONFIG.doorHitDamage
-            );
-            callbacks.onDoorHit?.(broken, dx, dz);
-            r.targetDoorIndex = -1;
           } else if (r.targetWindowIndex >= 0) {
             const win = armory.windows[r.targetWindowIndex];
             if (win && win.boardsRemaining > 0) {
@@ -814,32 +824,7 @@ export class RombieAI {
         continue;
       }
 
-      // 2. Check if blocked by an intact Armory door (30 consecutive hits to break down)
-      if (blockingDoorIdx >= 0) {
-        r.stuckTimer = 0;
-        r.unstuckCheckAccum = 0;
-        r.lastCheckX = r.x;
-        r.lastCheckZ = r.z;
-        const door = armory.doors[blockingDoorIdx];
-        r.yaw = Math.atan2(door.x - r.x, door.z - r.z);
-        r.targetBarricadeIndex = -1;
-        r.targetDoorIndex = blockingDoorIdx;
-        r.attackState = 'windup';
-        r.isWindingUp = true;
-        r.attackStateTimer =
-          r.archetype === 'quartermaster'
-            ? ROMBIE_AI_CONFIG.windupDuration + 0.1
-            : ROMBIE_AI_CONFIG.windupDuration;
-        r.rig.flashMaterial.emissive.setHex(0x7a2b00);
-        r.targetVx = 0;
-        r.targetVz = 0;
-        r.vx = 0;
-        r.vz = 0;
-        callbacks.onRombieWindup();
-        continue;
-      }
-
-      // 2.25. Check if approaching an exterior Armory boarded window
+      // 2.25. Check if approaching an exterior Armory boarded window (exterior zombies never attack Armory doors)
       if (approachingWinIdx >= 0) {
         r.stuckTimer = 0;
         r.unstuckCheckAccum = 0;
@@ -892,20 +877,8 @@ export class RombieAI {
         continue;
       }
 
-      // 3. Check melee trigger against Riot Shield NPC or Player (never bite through walls, closed doors, or boarded windows)
-      let nearPassableDoor = false;
-      for (let d = 0; d < armory.doors.length; d++) {
-        const door = armory.doors[d];
-        if (door.isOpen || door.broken) {
-          const ddx = r.x - door.x;
-          const ddz = r.z - door.z;
-          if (ddx * ddx + ddz * ddz <= 2.35 * 2.35) {
-            nearPassableDoor = true;
-            break;
-          }
-        }
-      }
-      const doorSepBlocked = targetInArmory !== rombieInArmory && !nearPassableDoor;
+      // 3. Check melee trigger against Riot Shield NPC or Player (exterior zombies never attack across Armory doorways or walls)
+      const doorSepBlocked = targetInArmory !== rombieInArmory;
 
       if (activeRiotTarget) {
         if (

@@ -29,7 +29,9 @@ import {
   stepWeaponReload,
   tryCancelWeaponReload,
 } from './state';
-import { DEFAULT_WEAPON_ATTACH_POINTS } from './assets';
+import { DEFAULT_WEAPON_ATTACH_POINTS, RombieRig } from './assets';
+import { AudioEngine } from './audio';
+import { ObjectPools } from './pools';
 
 function makeTarget(id: number, x: number, z: number, scale = 1): HitboxTarget {
   return {
@@ -293,4 +295,61 @@ test('Standardized GLB WeaponAttachPoints exist for all 9 weapons with muzzle, e
       );
     }
   }
+});
+
+test('AudioEngine Step 4 gunshot tail, headshot/body hit, and surface impact APIs run safely', () => {
+  const audio = new AudioEngine();
+  for (const id of ALL_WEAPONS) {
+    audio.playGunshot(id);
+  }
+  audio.playHeadshotDing();
+  audio.playBodyHit();
+  audio.playSurfaceImpact('wood');
+  audio.playSurfaceImpact('metal');
+  audio.playSurfaceImpact('stone');
+  audio.playSurfaceImpact('ground');
+  audio.dispose();
+});
+
+test('ObjectPools tapered tracers and pooled barrel smoke wisps update and reset cleanly', () => {
+  const scene = new THREE.Scene();
+  const mockBox = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  const mockMat = new THREE.MeshBasicMaterial();
+  const mockAssets = {
+    shadowDiscGeo: new THREE.CircleGeometry(0.4, 8),
+    shadowDiscMat: mockMat,
+    createRombieMesh: (): RombieRig => ({
+      root: new THREE.Group(),
+      bodyPivot: new THREE.Group(),
+      headGroup: new THREE.Group(),
+      torsoHitbox: new THREE.Mesh(mockBox, mockMat),
+      headHitbox: new THREE.Mesh(mockBox, mockMat),
+      eyesMesh: new THREE.Mesh(mockBox, mockMat),
+      armL: new THREE.Mesh(mockBox, mockMat),
+      armR: new THREE.Mesh(mockBox, mockMat),
+      flashMaterial: new THREE.MeshLambertMaterial(),
+      baseSkinColor: 0x557755,
+      baseCoatColor: 0x223344,
+    }),
+  };
+
+  const pools = new ObjectPools(scene, mockAssets as never);
+  pools.spawnTracer(0, 1, 0, 0, 1, -12, 0x8ef9ff, 1.35);
+  pools.spawnSmoke(0, 1, -1, 3, 0, 0, -1, 0xd8e2ec);
+  pools.spawnSparks(0, 1, -12, 4, 0xc89658);
+
+  // Advance effects across multiple frames until lifetime expires
+  for (let i = 0; i < 40; i++) {
+    pools.updateEffects(0.02);
+  }
+
+  // Wrap-around smoke capacity & clean reset
+  for (let i = 0; i < 32; i++) {
+    pools.spawnSmoke(0, 1, -1, 1, 0, 0.2, -1);
+  }
+  pools.resetAll();
+  pools.dispose();
+  mockBox.dispose();
+  mockMat.dispose();
+  mockAssets.shadowDiscGeo.dispose();
 });

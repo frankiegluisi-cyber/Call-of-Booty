@@ -61,6 +61,7 @@ export interface RombieEntity {
   staggerTimer: number;
   staggerPitch: number;
   staggerRoll: number;
+  stunTimer: number;
   headPopped: boolean;
   stuckTimer: number;
   lastCheckX: number;
@@ -80,6 +81,7 @@ interface TracerSlot {
   qz: number;
   qw: number;
   length: number;
+  width: number;
 }
 
 interface SparkSlot {
@@ -93,6 +95,22 @@ interface SparkSlot {
   vy: number;
   vz: number;
   scale: number;
+}
+
+const MAX_SMOKE_WISPS = 28;
+
+interface SmokeSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  startScale: number;
+  endScale: number;
 }
 
 interface GrenadeSlot {
@@ -305,10 +323,12 @@ export class ObjectPools {
   public readonly shadowInstanced: THREE.InstancedMesh;
   public readonly tracerInstanced: THREE.InstancedMesh;
   public readonly sparkInstanced: THREE.InstancedMesh;
+  public readonly smokeInstanced: THREE.InstancedMesh;
   public readonly ballisticInstanced: THREE.InstancedMesh;
 
   private readonly tracers: TracerSlot[] = [];
   private readonly sparks: SparkSlot[] = [];
+  private readonly smokeWisps: SmokeSlot[] = [];
   private readonly grenades: GrenadeSlot[] = [];
   private readonly claymores: ClaymoreSlot[] = [];
   private readonly lavaProjectiles: LavaProjectileSlot[] = [];
@@ -316,13 +336,16 @@ export class ObjectPools {
   private readonly ballisticProjectiles: BallisticProjectileSlot[] = [];
   private tracerCursor = 0;
   private sparkCursor = 0;
+  private smokeCursor = 0;
   private ballisticCursor = 0;
   private shadowsWereActive = false;
 
-  private readonly tracerGeo: THREE.BoxGeometry;
+  private readonly tracerGeo: THREE.CylinderGeometry;
   private readonly tracerMat: THREE.MeshBasicMaterial;
   private readonly sparkGeo: THREE.BoxGeometry;
   private readonly sparkMat: THREE.MeshBasicMaterial;
+  private readonly smokeGeo: THREE.IcosahedronGeometry;
+  private readonly smokeMat: THREE.MeshBasicMaterial;
   private readonly ballisticGeo: THREE.BoxGeometry;
   private readonly ballisticMat: THREE.MeshBasicMaterial;
   private readonly grenadeGeo: THREE.BufferGeometry;
@@ -396,6 +419,7 @@ export class ObjectPools {
         staggerTimer: 0,
         staggerPitch: 0,
         staggerRoll: 0,
+        stunTimer: 0,
         headPopped: false,
         stuckTimer: 0,
         lastCheckX: 0,
@@ -404,8 +428,9 @@ export class ObjectPools {
       });
     }
 
-    // 2. Pre-allocate 60 Bullet Tracers via InstancedMesh
-    this.tracerGeo = new THREE.BoxGeometry(0.035, 0.035, 1.0);
+    // 2. Pre-allocate 60 Tapered Bullet Tracers via InstancedMesh
+    this.tracerGeo = new THREE.CylinderGeometry(0.022, 0.007, 1.0, 4);
+    this.tracerGeo.rotateX(Math.PI / 2);
     this.tracerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.tracerInstanced = new THREE.InstancedMesh(this.tracerGeo, this.tracerMat, CONFIG.MAX_TRACERS);
     this.tracerInstanced.frustumCulled = false;
@@ -427,6 +452,7 @@ export class ObjectPools {
         qz: 0,
         qw: 1,
         length: 1,
+        width: 1,
       });
       this.tracerInstanced.setMatrixAt(i, _mat4);
       this.tracerInstanced.setColorAt(i, _color.setHex(0xffd175));
@@ -460,6 +486,39 @@ export class ObjectPools {
     }
     this.sparkInstanced.instanceMatrix.needsUpdate = true;
     if (this.sparkInstanced.instanceColor) this.sparkInstanced.instanceColor.needsUpdate = true;
+
+    // 3.5. Pre-allocate 28 Pooled Barrel Smoke Wisps via InstancedMesh (1 draw call)
+    this.smokeGeo = new THREE.IcosahedronGeometry(0.024, 0);
+    this.smokeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    });
+    this.smokeInstanced = new THREE.InstancedMesh(this.smokeGeo, this.smokeMat, MAX_SMOKE_WISPS);
+    this.smokeInstanced.frustumCulled = false;
+    this.smokeInstanced.count = MAX_SMOKE_WISPS;
+    scene.add(this.smokeInstanced);
+
+    for (let i = 0; i < MAX_SMOKE_WISPS; i++) {
+      this.smokeWisps.push({
+        active: false,
+        life: 0,
+        maxLife: 0.45,
+        x: 0,
+        y: -100,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        startScale: 0.5,
+        endScale: 1.8,
+      });
+      this.smokeInstanced.setMatrixAt(i, _mat4);
+      this.smokeInstanced.setColorAt(i, _color.setHex(0xd8e2ec));
+    }
+    this.smokeInstanced.instanceMatrix.needsUpdate = true;
+    if (this.smokeInstanced.instanceColor) this.smokeInstanced.instanceColor.needsUpdate = true;
 
     // 4. Single InstancedMesh for all 45 Rombie contact shadows (saves 44 draw calls)
     this.shadowInstanced = new THREE.InstancedMesh(
@@ -692,6 +751,7 @@ export class ObjectPools {
     chosen.staggerTimer = 0;
     chosen.staggerPitch = 0;
     chosen.staggerRoll = 0;
+    chosen.stunTimer = 0;
     chosen.headPopped = false;
     chosen.maxHp = Math.round(baseHp * hpMult);
     chosen.hp = chosen.maxHp;
@@ -819,10 +879,12 @@ export class ObjectPools {
     ex: number,
     ey: number,
     ez: number,
-    colorHex: number
+    colorHex: number,
+    widthScale = 1.0
   ): void {
-    const slot = this.tracers[this.tracerCursor];
-    this.tracerCursor = (this.tracerCursor + 1) % CONFIG.MAX_TRACERS;
+    const idx = this.tracerCursor;
+    const slot = this.tracers[idx];
+    this.tracerCursor = (idx + 1) % CONFIG.MAX_TRACERS;
 
     _dir.set(ex - sx, ey - sy, ez - sz);
     const len = Math.max(0.5, _dir.length());
@@ -830,7 +892,7 @@ export class ObjectPools {
 
     _quat.setFromUnitVectors(_pos.set(0, 0, 1), _dir);
     slot.active = true;
-    slot.maxLife = 0.075;
+    slot.maxLife = widthScale > 1.15 ? 0.1 : 0.072;
     slot.life = slot.maxLife;
     slot.x = (sx + ex) * 0.5;
     slot.y = (sy + ey) * 0.5;
@@ -840,11 +902,9 @@ export class ObjectPools {
     slot.qz = _quat.z;
     slot.qw = _quat.w;
     slot.length = Math.min(len, 18);
+    slot.width = widthScale;
 
-    this.tracerInstanced.setColorAt(
-      (this.tracerCursor + CONFIG.MAX_TRACERS - 1) % CONFIG.MAX_TRACERS,
-      _color.setHex(colorHex)
-    );
+    this.tracerInstanced.setColorAt(idx, _color.setHex(colorHex));
     if (this.tracerInstanced.instanceColor) {
       this.tracerInstanced.instanceColor.needsUpdate = true;
     }
@@ -873,6 +933,42 @@ export class ObjectPools {
     }
     if (colorDirty && this.sparkInstanced.instanceColor) {
       this.sparkInstanced.instanceColor.needsUpdate = true;
+    }
+  }
+
+  public spawnSmoke(
+    x: number,
+    y: number,
+    z: number,
+    count = 1,
+    dirX = 0,
+    dirY = 0,
+    dirZ = 0,
+    colorHex = 0xd8e2ec
+  ): void {
+    let colorDirty = false;
+    for (let c = 0; c < count; c++) {
+      const idx = this.smokeCursor;
+      this.smokeCursor = (idx + 1) % MAX_SMOKE_WISPS;
+      const slot = this.smokeWisps[idx];
+
+      slot.active = true;
+      slot.maxLife = 0.28 + Math.random() * 0.18;
+      slot.life = slot.maxLife;
+      slot.x = x + (Math.random() - 0.5) * 0.025;
+      slot.y = y + (Math.random() - 0.5) * 0.025;
+      slot.z = z + (Math.random() - 0.5) * 0.025;
+      slot.vx = dirX * (1.2 + Math.random() * 0.7) + (Math.random() - 0.5) * 0.28;
+      slot.vy = dirY * 0.4 + 0.28 + Math.random() * 0.25;
+      slot.vz = dirZ * (1.2 + Math.random() * 0.7) + (Math.random() - 0.5) * 0.28;
+      slot.startScale = 0.35 + Math.random() * 0.2;
+      slot.endScale = 0.95 + Math.random() * 0.45;
+
+      this.smokeInstanced.setColorAt(idx, _color.setHex(colorHex));
+      colorDirty = true;
+    }
+    if (colorDirty && this.smokeInstanced.instanceColor) {
+      this.smokeInstanced.instanceColor.needsUpdate = true;
     }
   }
 
@@ -1244,8 +1340,28 @@ export class ObjectPools {
       const maxSeg = Math.min(segLen, remRange);
 
       let wallDist = raycastArenaObstacles(_bOrigin, _bDir, maxSeg, pierUnlocked, ARENA_OBSTACLES, _bWorldHit);
-      wallDist = raycastArmoryDoors(_bOrigin, _bDir, wallDist, doors, 2.6, 4.2, 1.05, 1.65, _bWorldHit);
-      wallDist = raycastArmoryWindows(_bOrigin, _bDir, wallDist, windows, 0.95, 2.15, 4.2, 0.2, _bWorldHit);
+      wallDist = raycastArmoryDoors(
+        _bOrigin,
+        _bDir,
+        wallDist,
+        doors,
+        2.6,
+        CONFIG.ARMORY_BOUNDS.height,
+        1.05,
+        1.65,
+        _bWorldHit
+      );
+      wallDist = raycastArmoryWindows(
+        _bOrigin,
+        _bDir,
+        wallDist,
+        windows,
+        0.95,
+        2.15,
+        CONFIG.ARMORY_BOUNDS.height,
+        0.2,
+        _bWorldHit
+      );
       wallDist = raycastBarricades(_bOrigin, _bDir, wallDist, barricades, _bWorldHit);
       const hitWorld = wallDist < maxSeg - 1e-4;
 
@@ -1353,7 +1469,7 @@ export class ObjectPools {
         _scale.set(0, 0, 0);
         _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
       } else {
-        const k = t.life / t.maxLife;
+        const k = (t.life / t.maxLife) * t.width;
         _pos.set(t.x, t.y, t.z);
         _quat.set(t.qx, t.qy, t.qz, t.qw);
         _scale.set(k, k, t.length);
@@ -1392,6 +1508,36 @@ export class ObjectPools {
     if (sparkDirty) {
       this.sparkInstanced.instanceMatrix.needsUpdate = true;
     }
+
+    let smokeDirty = false;
+    for (let i = 0; i < MAX_SMOKE_WISPS; i++) {
+      const sm = this.smokeWisps[i];
+      if (!sm.active) continue;
+      sm.life -= dt;
+      if (sm.life <= 0) {
+        sm.active = false;
+        _scale.set(0, 0, 0);
+        _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
+      } else {
+        const prog = 1 - sm.life / sm.maxLife;
+        sm.vx *= 1 - Math.min(0.8, dt * 2.2);
+        sm.vz *= 1 - Math.min(0.8, dt * 2.2);
+        sm.x += sm.vx * dt;
+        sm.y += sm.vy * dt;
+        sm.z += sm.vz * dt;
+        const fade = prog < 0.7 ? 1 : Math.max(0, (1 - prog) / 0.3);
+        const s = (sm.startScale + (sm.endScale - sm.startScale) * prog) * fade;
+        _pos.set(sm.x, sm.y, sm.z);
+        _quat.setFromAxisAngle(_up, prog * 2.4);
+        _scale.set(s, s, s);
+        _mat4.compose(_pos, _quat, _scale);
+      }
+      this.smokeInstanced.setMatrixAt(i, _mat4);
+      smokeDirty = true;
+    }
+    if (smokeDirty) {
+      this.smokeInstanced.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public resetAll(): void {
@@ -1401,6 +1547,7 @@ export class ObjectPools {
       this.rombies[i].active = false;
       this.rombies[i].isDying = false;
       this.rombies[i].staggerTimer = 0;
+      this.rombies[i].stunTimer = 0;
       this.rombies[i].headPopped = false;
       this.rombies[i].stuckTimer = 0;
       this.rombies[i].lastCheckX = 0;
@@ -1426,6 +1573,12 @@ export class ObjectPools {
       this.sparkInstanced.setMatrixAt(i, _mat4);
     }
     this.sparkInstanced.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < MAX_SMOKE_WISPS; i++) {
+      this.smokeWisps[i].active = false;
+      this.smokeInstanced.setMatrixAt(i, _mat4);
+    }
+    this.smokeInstanced.instanceMatrix.needsUpdate = true;
 
     for (let i = 0; i < this.grenades.length; i++) {
       this.grenades[i].active = false;
@@ -1465,11 +1618,14 @@ export class ObjectPools {
     this.shadowInstanced.dispose();
     this.tracerInstanced.dispose();
     this.sparkInstanced.dispose();
+    this.smokeInstanced.dispose();
     this.ballisticInstanced.dispose();
     this.tracerGeo.dispose();
     this.tracerMat.dispose();
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
+    this.smokeGeo.dispose();
+    this.smokeMat.dispose();
     this.ballisticGeo.dispose();
     this.ballisticMat.dispose();
     this.grenadeGeo.dispose();

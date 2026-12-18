@@ -131,58 +131,58 @@ test('raycastRombiesPiercing returns up to maxHits targets sorted closest to far
 });
 
 test('Expanded Armory firing windows allow eye-level bullets cleanly while sill, lintel, and solid walls block shots', () => {
-  // 1. Inside Armory firing South through SE window (x in [2.3, 5.6], y in [1.15, 2.35])
+  // 1. Inside Armory firing South through SE window (x in [2.8, 7.2], y in [1.15, 2.35], wall z = 6.55)
   const seEye = raycastArenaObstacles(
-    new THREE.Vector3(3.95, 1.65, 0),
+    new THREE.Vector3(5.0, 1.65, 0),
     new THREE.Vector3(0, 0, 1),
     15,
     true
   );
   assert.ok(seEye > 10, `Expected unobstructed shot through SE window, got dist=${seEye}`);
 
-  // 2. Inside Armory firing North through NW window (x in [-5.2, -2.2], y in [1.15, 2.35])
+  // 2. Inside Armory firing North through NW window (x in [-6.8, -2.6], y in [1.15, 2.35])
   const nwEye = raycastArenaObstacles(
-    new THREE.Vector3(-3.7, 1.65, 0),
+    new THREE.Vector3(-4.7, 1.65, 0),
     new THREE.Vector3(0, 0, -1),
     15,
     true
   );
   assert.ok(nwEye > 10, `Expected unobstructed shot through NW window, got dist=${nwEye}`);
 
-  // 3. Outside Armory firing East through West window (wall x=-8.0..-7.55, cutout z in [1.6, 4.2])
+  // 3. Outside Armory firing East through West window (wall x=-10.0..-9.55, cutout z in [2.0, 5.0])
   const westEye = raycastArenaObstacles(
-    new THREE.Vector3(-10, 1.65, 2.9),
+    new THREE.Vector3(-12, 1.65, 3.5),
     new THREE.Vector3(1, 0, 0),
-    10,
+    12,
     true
   );
-  assert.equal(westEye, 10, `Expected unobstructed shot through West window into Armory, got dist=${westEye}`);
+  assert.equal(westEye, 12, `Expected unobstructed shot through West window into Armory, got dist=${westEye}`);
 
-  // 4. Lower sill (y = 0.65) and upper lintel (y = 2.85) MUST block bullets at South wall z = 5.05
+  // 4. Lower sill (y = 0.65) and upper lintel (y = 2.85) MUST block bullets at South wall z = 6.55
   const seSill = raycastArenaObstacles(
-    new THREE.Vector3(3.95, 0.65, 0),
+    new THREE.Vector3(5.0, 0.65, 0),
     new THREE.Vector3(0, 0, 1),
     15,
     true
   );
-  assert.ok(Math.abs(seSill - 5.05) < 0.05, `Expected sill block at 5.05m, got ${seSill}`);
+  assert.ok(Math.abs(seSill - 6.55) < 0.05, `Expected sill block at 6.55m, got ${seSill}`);
 
   const seLintel = raycastArenaObstacles(
-    new THREE.Vector3(3.95, 2.85, 0),
+    new THREE.Vector3(5.0, 2.85, 0),
     new THREE.Vector3(0, 0, 1),
     15,
     true
   );
-  assert.ok(Math.abs(seLintel - 5.05) < 0.05, `Expected lintel block at 5.05m, got ${seLintel}`);
+  assert.ok(Math.abs(seLintel - 6.55) < 0.05, `Expected lintel block at 6.55m, got ${seLintel}`);
 
-  // 5. Solid East wall segment (z = -3.5) blocks eye-level shots at x = 7.55
+  // 5. Solid East wall segment (z = -3.5) blocks eye-level shots at x = 9.55
   const eastSolid = raycastArenaObstacles(
     new THREE.Vector3(0, 1.65, -3.5),
     new THREE.Vector3(1, 0, 0),
     20,
     true
   );
-  assert.ok(Math.abs(eastSolid - 7.55) < 0.05, `Expected East solid wall block at 7.55m, got ${eastSolid}`);
+  assert.ok(Math.abs(eastSolid - 9.55) < 0.05, `Expected East solid wall block at 9.55m, got ${eastSolid}`);
 });
 
 test('raycastArmoryDoors and raycastArmoryWindows pass gunfire through open ports/window openings while blocking sills, stiles, and slabs', () => {
@@ -197,22 +197,22 @@ test('raycastArmoryDoors and raycastArmoryWindows pass gunfire through open port
   // Shooting through East boarded window opening (y = 1.35, z = -0.5) passes freely even with all 6 boards intact
   assert.equal(raycastArmoryWindows(new THREE.Vector3(0, 1.35, -0.5), dirEast, 20, windows), 20);
 
-  // Lower door slab (y = 0.65), upper door slab (y = 2.1), and side stile (x = 0.85, y = 1.35) block shots
+  // Lower door slab (y = 0.65), upper door slab (y = 2.1), and side stile (x = 0.85, y = 1.35) block shots near z = 6.55
   const lowHit = raycastArmoryDoors(new THREE.Vector3(0, 0.65, 0), dirSouth, 20, doors);
-  assert.ok(lowHit > 5.0 && lowHit < 5.2, `Expected South door lower slab hit near 5.05, got ${lowHit}`);
+  assert.ok(lowHit > 6.5 && lowHit < 6.7, `Expected South door lower slab hit near 6.55, got ${lowHit}`);
 
   const highHit = raycastArmoryDoors(new THREE.Vector3(0, 2.1, 0), dirSouth, 20, doors);
-  assert.ok(highHit > 5.0 && highHit < 5.2, `Expected South door upper slab hit near 5.05, got ${highHit}`);
+  assert.ok(highHit > 6.5 && highHit < 6.7, `Expected South door upper slab hit near 6.55, got ${highHit}`);
 
   const stileHit = raycastArmoryDoors(new THREE.Vector3(0.85, 1.35, 0), dirSouth, 20, doors);
-  assert.ok(stileHit > 5.0 && stileHit < 5.2, `Expected South door stile hit near 5.05, got ${stileHit}`);
+  assert.ok(stileHit > 6.5 && stileHit < 6.7, `Expected South door stile hit near 6.55, got ${stileHit}`);
 
-  // Waist-high East window sill (y = 0.65) and overhead lintel (y = 2.6) block shots
+  // Waist-high East window sill (y = 0.65) and overhead lintel (y = 2.6) block shots near x = 9.55
   const eastSillHit = raycastArmoryWindows(new THREE.Vector3(0, 0.65, -0.5), dirEast, 20, windows);
-  assert.ok(eastSillHit > 7.5 && eastSillHit < 7.65, `Expected East window sill hit near 7.55, got ${eastSillHit}`);
+  assert.ok(eastSillHit > 9.5 && eastSillHit < 9.65, `Expected East window sill hit near 9.55, got ${eastSillHit}`);
 
   const eastLintelHit = raycastArmoryWindows(new THREE.Vector3(0, 2.6, -0.5), dirEast, 20, windows);
-  assert.ok(eastLintelHit > 7.5 && eastLintelHit < 7.65, `Expected East window lintel hit near 7.55, got ${eastLintelHit}`);
+  assert.ok(eastLintelHit > 9.5 && eastLintelHit < 9.65, `Expected East window lintel hit near 9.55, got ${eastLintelHit}`);
 
   // Opening or breaking South door lets even low shots pass straight through
   doors[0].unlocked = true;

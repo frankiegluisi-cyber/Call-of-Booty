@@ -91,6 +91,7 @@ function makeTestRombie(index: number, x: number, z: number): {
     staggerTimer: 0,
     staggerPitch: 0,
     staggerRoll: 0,
+    stunTimer: 0,
     headPopped: false,
     stuckTimer: 0,
     lastCheckX: x,
@@ -384,3 +385,67 @@ test('Mercenary prioritizes shooting inside/near/LOS threats first and only repa
   assert.equal(merc.repairTimer, 0);
   assert.equal(windows[0].boardsRemaining, boardsBeforeCombat);
 });
+
+test('RombieAI never targets, stops at, or bashes South Armory door (locked, closed, or open) and routes to windows', () => {
+  const scene = new THREE.Scene();
+  const armory = new ArmoryDoorSystem(scene);
+  const barricades = new BarricadeSystem(scene, 6);
+  const ai = new RombieAI();
+
+  const southDoor = armory.doors[0];
+  const { entity: rLocked, hitbox: hLocked } = makeTestRombie(0, 0.2, southDoor.z + 0.8);
+  const { entity: rOpen, hitbox: hOpen } = makeTestRombie(1, -0.2, southDoor.z + 0.8);
+
+  const mockPools = {
+    rombies: [rLocked, rOpen],
+    hitboxTargets: [hLocked, hOpen],
+    shadowInstanced: { instanceMatrix: { needsUpdate: false } },
+    syncAllShadows: () => {},
+    updateShadowInstance: () => {},
+    releaseRombie: () => {},
+  } as unknown as ObjectPools;
+
+  let doorHits = 0;
+  let playerHits = 0;
+  const callbacks = {
+    onPlayerHit: () => {
+      playerHits++;
+    },
+    onRombieWindup: () => {},
+    onRombieDespawn: () => {},
+    onDoorHit: () => {
+      doorHits++;
+    },
+  };
+
+  // Run 2s with South door locked/closed -> 0 door hits, 0 door targeting, zombies steer outward away from South door
+  const dt = 1 / 60;
+  for (let step = 0; step < 120; step++) {
+    ai.update(dt, mockPools, 0, 2.0, false, step * dt, barricades, armory, callbacks);
+    assert.equal(rLocked.targetDoorIndex, -1);
+    assert.equal(rOpen.targetDoorIndex, -1);
+  }
+  assert.equal(doorHits, 0);
+  assert.equal(playerHits, 0);
+  assert.equal(southDoor.hp, southDoor.maxHp);
+  assert.ok(Math.abs(rLocked.x) > 1.5, `Expected rLocked to steer clear around corner, got x=${rLocked.x}`);
+  assert.ok(Math.abs(rOpen.x) > 1.5, `Expected rOpen to steer clear around corner, got x=${rOpen.x}`);
+
+  // Unlock and open South door -> exterior zombies still route to East/North windows instead of South doorway
+  armory.doors[0].unlocked = true;
+  armory.doors[0].isOpen = true;
+  rLocked.x = 0.2;
+  rLocked.z = southDoor.z + 1.0;
+  rOpen.x = -0.2;
+  rOpen.z = southDoor.z + 1.0;
+  for (let step = 0; step < 90; step++) {
+    ai.update(dt, mockPools, 0, 2.0, false, 3 + step * dt, barricades, armory, callbacks);
+    assert.equal(rLocked.targetDoorIndex, -1);
+    assert.equal(rOpen.targetDoorIndex, -1);
+  }
+  assert.equal(doorHits, 0);
+  assert.equal(playerHits, 0);
+  assert.equal(isInsideArmory(rLocked.x, rLocked.z), false);
+  assert.equal(isInsideArmory(rOpen.x, rOpen.z), false);
+});
+

@@ -51,16 +51,16 @@ interface VantageSpot {
 }
 
 const MERC_VANTAGE_SPOTS: readonly VantageSpot[] = [
-  // Window firing ports along Armory perimeter (eye height 1.48m aligns cleanly with y: 1.15..2.35 cutouts)
-  { x: -4.2, z: 4.35, kind: 'window', doorIndex: -1 }, // South-West window
-  { x: 4.0, z: 4.35, kind: 'window', doorIndex: -1 },  // South-East window
-  { x: -6.85, z: 2.9, kind: 'window', doorIndex: -1 }, // West window
-  { x: -3.7, z: -5.35, kind: 'window', doorIndex: -1 }, // North-West window
-  { x: 4.6, z: -5.35, kind: 'window', doorIndex: -1 },  // North-East window
+  // Window firing ports along expanded 20m x 15m Armory perimeter (eye height 1.48m aligns cleanly with y: 1.15..2.35 cutouts)
+  { x: -5.0, z: 5.75, kind: 'window', doorIndex: -1 },  // South-West window
+  { x: 5.0, z: 5.75, kind: 'window', doorIndex: -1 },   // South-East window
+  { x: -8.75, z: 3.5, kind: 'window', doorIndex: -1 },  // West window
+  { x: -4.7, z: -6.75, kind: 'window', doorIndex: -1 }, // North-West window
+  { x: 4.7, z: -6.75, kind: 'window', doorIndex: -1 },  // North-East window
   // Door & boarded-window posts inside Armory
-  { x: 0.0, z: 3.9, kind: 'door', doorIndex: 0 },       // South door post
-  { x: 6.4, z: -0.5, kind: 'window', doorIndex: -1 },   // East boarded window post
-  { x: 0.0, z: -4.9, kind: 'window', doorIndex: -1 },   // North boarded window post
+  { x: 0.0, z: 5.2, kind: 'door', doorIndex: 0 },       // South door post
+  { x: 8.2, z: -0.5, kind: 'window', doorIndex: -1 },   // East boarded window post
+  { x: 0.0, z: -6.2, kind: 'window', doorIndex: -1 },   // North boarded window post
   // Central overwatch hub
   { x: 0.0, z: -0.5, kind: 'center', doorIndex: -1 },
 ];
@@ -107,8 +107,8 @@ export function createInitialMercenaryState(): MercenaryState {
   return {
     active: false,
     mode: 'inactive',
-    x: 1.5,
-    z: -3.6,
+    x: 2.2,
+    z: -4.8,
     vx: 0,
     vz: 0,
     goalX: 0,

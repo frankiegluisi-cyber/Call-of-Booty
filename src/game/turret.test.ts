@@ -84,13 +84,13 @@ test('Turret selects front-cone targets, prioritizes barrier attackers, and igno
 test('Turret LOS never shoots through solid Armory walls or closed doors', () => {
   const scene = new THREE.Scene();
   const sys = new BarricadeSystem(scene);
-  // Placed outside South Armory door at z = 7.6 facing -Z toward Armory (door is at z = 5.275)
-  const bar = sys.spawnAt(0, 7.6, 0);
+  // Placed outside South Armory door at z = 9.0 facing -Z toward Armory (door is at z = 6.775)
+  const bar = sys.spawnAt(0, 9.0, 0);
   assert.ok(bar);
 
   const doors = createInitialArmoryDoors();
   const southDoor = doors[0];
-  const zombieBehindDoor = [makeRombie(0, 0, 2.2)];
+  const zombieBehindDoor = [makeRombie(0, 0, 3.5)];
 
   // Closed door blocks turret LOS
   const blocked = selectTurretTarget(0, bar, zombieBehindDoor, false, doors);
@@ -101,10 +101,10 @@ test('Turret LOS never shoots through solid Armory walls or closed doors', () =>
   const openSel = selectTurretTarget(0, bar, zombieBehindDoor, false, doors);
   assert.equal(openSel.targetIndex, 0);
 
-  // Solid Armory wall check (place zombie behind solid wall segment x = -6.8, z = 3.2 -> bar at z = 7.6 facing -Z)
-  const wallBar = sys.spawnAt(-6.8, 7.6, 0);
+  // Solid Armory wall check (place zombie behind solid wall segment x = -8.4, z = 4.2 -> bar at z = 9.0 facing -Z)
+  const wallBar = sys.spawnAt(-8.4, 9.0, 0);
   assert.ok(wallBar);
-  const behindWall = [makeRombie(0, -6.8, 3.2)];
+  const behindWall = [makeRombie(0, -8.4, 4.2)];
   const wallBlocked = selectTurretTarget(1, wallBar, behindWall, false, doors);
   assert.equal(wallBlocked.targetIndex, -1);
 

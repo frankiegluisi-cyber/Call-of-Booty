@@ -270,6 +270,12 @@ export class GameEngine {
   private pendingSwapWeapon: WeaponId | null = null;
   private dryFireCooldown = 0;
   private muzzleFlashTimer = 0;
+  private muzzleFlashDuration = 0.048;
+  private slideActionTimer = 0;
+  private shotgunPumpTimer = 0;
+  private chaingunSpinAngle = 0;
+  private chaingunSpinVel = 0;
+  private tracerFireCount = 0;
   private walkBobPhase = 0;
   private spawnTimer = 0;
   private mysteryBoxSpinVisTimer = 0;
@@ -501,7 +507,9 @@ export class GameEngine {
         }
       },
       onWorldHit: (_weaponId, hitX, hitY, hitZ, surface) => {
+        this.audio.playSurfaceImpact(surface);
         this.pools.spawnSparks(hitX, hitY, hitZ, surface === 'metal' ? 6 : 4, getSurfaceSparkColor(surface));
+        this.pools.spawnSmoke(hitX, hitY, hitZ, 1, 0, 0.35, 0, 0xc7d2de);
       },
       onSplash: (_weaponId, x, y, z, radius, damage, colorHex, excludeTargetIndex) => {
         this.applyWeaponSplash(x, y, z, radius, damage, colorHex, excludeTargetIndex);
@@ -671,10 +679,25 @@ export class GameEngine {
     this.pushHudSnapshot();
   }
 
+  private resetRigMechanicalParts(rig: WeaponViewmodelRig): void {
+    rig.muzzleFlash.visible = false;
+    rig.muzzleFlash.scale.setScalar(1);
+    if (rig.slideOrBolt && rig.slideBaseZ !== undefined) {
+      rig.slideOrBolt.position.z = rig.slideBaseZ;
+      rig.slideOrBolt.rotation.z = 0;
+    }
+    if (rig.pumpOrHandle && rig.pumpBaseZ !== undefined) {
+      rig.pumpOrHandle.position.z = rig.pumpBaseZ;
+    }
+    if (rig.magMesh && rig.magBaseY !== undefined) {
+      rig.magMesh.position.y = rig.magBaseY;
+    }
+  }
+
   private switchToWeaponVisual(id: WeaponId): void {
     for (const w of ALL_WEAPONS) {
       this.viewmodels[w].root.visible = w === id;
-      this.viewmodels[w].muzzleFlash.visible = false;
+      this.resetRigMechanicalParts(this.viewmodels[w]);
     }
     this.crosshairAds.setProfile(WEAPON_ADS_PROFILES[id]);
   }
@@ -691,6 +714,10 @@ export class GameEngine {
     this.sustainedFireHeat = 0;
     this.boltCycleTimer = 0;
     this.autoUnscopeTimer = 0;
+    this.slideActionTimer = 0;
+    this.shotgunPumpTimer = 0;
+    this.chaingunSpinVel = 0;
+    this.resetRigMechanicalParts(this.viewmodels[this.state.activeWeapon]);
     this.weaponPivot.visible = true;
     this.hideScopeDom();
 
@@ -903,7 +930,7 @@ export class GameEngine {
       }
       if (this.scopeBreathFillEl) {
         this.scopeBreathFillEl.style.backgroundColor =
-          bState === 'recover' ? '#ff7b54' : bState === 'steady' ? '#3ef0a0' : '#7cf8ff';
+          bState === 'recover' ? '#f59e0b' : bState === 'steady' ? '#3ef0a0' : '#7cf8ff';
       }
     }
   }
@@ -1048,6 +1075,11 @@ export class GameEngine {
     this.pendingSwapWeapon = null;
     this.dryFireCooldown = 0;
     this.muzzleFlashTimer = 0;
+    this.slideActionTimer = 0;
+    this.shotgunPumpTimer = 0;
+    this.chaingunSpinAngle = 0;
+    this.chaingunSpinVel = 0;
+    this.tracerFireCount = 0;
     this.boltCycleTimer = 0;
     this.autoUnscopeTimer = 0;
     this.holdBreath.stamina = this.holdBreath.maxStamina;
@@ -1065,7 +1097,10 @@ export class GameEngine {
     this.arena.mysteryBox.previewAnchor.visible = false;
     for (const w of ALL_WEAPONS) {
       this.viewmodels[w].root.visible = w === 'flintlock';
-      this.viewmodels[w].muzzleFlash.visible = false;
+      this.resetRigMechanicalParts(this.viewmodels[w]);
+      if (this.viewmodels[w].rotaryGroup) {
+        this.viewmodels[w].rotaryGroup!.rotation.z = 0;
+      }
       this.arena.mysteryBox.previewMeshes[w].visible = false;
     }
 
@@ -2028,6 +2063,9 @@ export class GameEngine {
       isHeadshot && killed ? 16 : isHeadshot || killed ? 10 : isLimb ? 4 : 6,
       sparkHex
     );
+    if (!isMelee) {
+      this.pools.spawnSparks(hitX, hitY, hitZ, 3, 0x8e1919);
+    }
 
     if (killed) {
       this.pools.markRombieDying(entity, isHeadshot);
@@ -2250,8 +2288,18 @@ export class GameEngine {
         : 0.09;
     this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + traumaKick);
     this.crosshairAds.onWeaponFire(spec.semiAuto ? 1.2 : 0.82, spec.fovPunch ?? 0);
-    this.muzzleFlashTimer = 0.045;
-    this.viewmodels[this.state.activeWeapon].muzzleFlash.visible = true;
+    this.muzzleFlashDuration = 0.048;
+    this.muzzleFlashTimer = this.muzzleFlashDuration;
+    this.slideActionTimer = spec.id === 'sniper' ? 0 : 0.095;
+    if (spec.id === 'shotgun') {
+      this.shotgunPumpTimer = 0.48;
+    } else if (spec.id === 'chaingun') {
+      this.chaingunSpinVel = 18.0;
+    }
+    const activeRig = this.viewmodels[this.state.activeWeapon];
+    activeRig.muzzleFlash.visible = true;
+    activeRig.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
+    activeRig.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.4);
     this.audio.playGunshot(spec.id);
 
     const pellets = spec.pelletCount;
@@ -2261,7 +2309,6 @@ export class GameEngine {
     const knockbackMag = spec.knockback ?? 0;
 
     // World-space muzzle tracer origin (blended slightly toward sightline center on ADS)
-    const activeRig = this.viewmodels[this.state.activeWeapon];
     activeRig.muzzleFlash.getWorldPosition(_muzzleWorld);
     _camEuler.set(this.pitch + this.camRecoilPitch, this.yaw + this.camRecoilYaw, 0, 'YXZ');
     _baseRayDir.set(0, 0, -1).applyEuler(_camEuler).normalize();
@@ -2271,6 +2318,33 @@ export class GameEngine {
       _muzzleWorld.y += (this.camera.position.y + _baseRayDir.y * 0.65 - 0.05 - _muzzleWorld.y) * centerBlend;
       _muzzleWorld.z += (this.camera.position.z + _baseRayDir.z * 0.65 - _muzzleWorld.z) * centerBlend;
     }
+
+    // Pooled barrel smoke wisps scaled by caliber & cadence (zero-GC)
+    this.tracerFireCount += 1;
+    const isHeavySmoke = spec.id === 'shotgun' || spec.id === 'sniper' || spec.id === 'lavalauncher';
+    const isSinglePuff = spec.id === 'flintlock' || spec.id === 'raygun';
+    const smokeCount = isHeavySmoke ? 2 : isSinglePuff || this.tracerFireCount % 3 === 0 ? 1 : 0;
+    if (smokeCount > 0) {
+      this.pools.spawnSmoke(
+        _muzzleWorld.x + _baseRayDir.x * 0.22,
+        _muzzleWorld.y + _baseRayDir.y * 0.22 - 0.02,
+        _muzzleWorld.z + _baseRayDir.z * 0.22,
+        smokeCount,
+        _baseRayDir.x,
+        _baseRayDir.y,
+        _baseRayDir.z,
+        spec.id === 'raygun' ? 0x9ef7d0 : spec.id === 'lavalauncher' ? 0xffb38a : 0xd8e2ec
+      );
+    }
+
+    const tracerWidth =
+      spec.id === 'sniper'
+        ? 1.35
+        : spec.id === 'lmg' || spec.id === 'chaingun'
+        ? 1.12
+        : spec.id === 'shotgun'
+        ? 0.85
+        : 1.0;
 
     // 1. Magma Mortar fires an arcing molten shell that spawns a damaging lava pool on impact
     if (spec.isLavaLauncher) {
@@ -2327,7 +2401,8 @@ export class GameEngine {
         _rayOrigin.x + _rayDir.x * streakDist,
         _rayOrigin.y + _rayDir.y * streakDist,
         _rayOrigin.z + _rayDir.z * streakDist,
-        spec.tracerColor
+        spec.tracerColor,
+        tracerWidth
       );
 
       if (ammo.mag === 0) {
@@ -2364,7 +2439,7 @@ export class GameEngine {
         wallDist,
         this.armory.doors,
         2.6,
-        4.2,
+        CONFIG.ARMORY_BOUNDS.height,
         1.05,
         1.65,
         _worldHit
@@ -2376,7 +2451,7 @@ export class GameEngine {
         this.armory.windows,
         0.95,
         2.15,
-        4.2,
+        CONFIG.ARMORY_BOUNDS.height,
         0.2,
         _worldHit
       );
@@ -2505,6 +2580,7 @@ export class GameEngine {
         if (sp.anyHit) anyHit = true;
         if (sp.anyKill) anyKill = true;
       } else if (!pelletHitRombie && wallDist < spec.range) {
+        this.audio.playSurfaceImpact(_worldHit.surface);
         this.pools.spawnSparks(
           endPointX,
           endPointY,
@@ -2521,7 +2597,8 @@ export class GameEngine {
         endPointX,
         endPointY,
         endPointZ,
-        spec.tracerColor
+        spec.tracerColor,
+        tracerWidth
       );
     }
 
@@ -2796,8 +2873,22 @@ export class GameEngine {
       if (this.muzzleFlashTimer <= 0) {
         for (const w of ALL_WEAPONS) {
           this.viewmodels[w].muzzleFlash.visible = false;
+          this.viewmodels[w].muzzleFlash.scale.setScalar(1);
         }
+      } else {
+        const taper = 0.4 + 0.6 * (this.muzzleFlashTimer / this.muzzleFlashDuration);
+        this.viewmodels[this.state.activeWeapon].muzzleFlash.scale.setScalar(taper);
       }
+    }
+    if (this.slideActionTimer > 0) {
+      this.slideActionTimer = Math.max(0, this.slideActionTimer - dt);
+    }
+    if (this.shotgunPumpTimer > 0) {
+      this.shotgunPumpTimer = Math.max(0, this.shotgunPumpTimer - dt);
+    }
+    if (this.chaingunSpinVel > 0.01) {
+      this.chaingunSpinAngle += this.chaingunSpinVel * dt;
+      this.chaingunSpinVel = THREE.MathUtils.damp(this.chaingunSpinVel, 0, 4.5, dt);
     }
 
     // 2. Player Movement, Sprint & Jump (Desktop WASD + Virtual Joystick combined)
@@ -3133,6 +3224,47 @@ export class GameEngine {
       this.weaponPivot.rotation.x -= this.recoilOffset * 1.4;
     }
 
+    // Sub-mesh mechanical viewmodel animation (zero-GC slide kick, sniper bolt lift/pull, shotgun pump, reload mag drop, chaingun barrel spin)
+    const liveRig = this.viewmodels[this.state.activeWeapon];
+    if (liveRig.slideOrBolt && liveRig.slideBaseZ !== undefined) {
+      if (this.state.activeWeapon === 'sniper' && this.boltCycleTimer > 0 && this.boltCycleDuration > 0) {
+        const bp = 1 - this.boltCycleTimer / this.boltCycleDuration;
+        const lift = Math.sin(bp * Math.PI);
+        const pull = bp > 0.15 && bp < 0.85 ? Math.sin(((bp - 0.15) / 0.7) * Math.PI) : 0;
+        liveRig.slideOrBolt.rotation.z = -lift * 0.65;
+        liveRig.slideOrBolt.position.z = liveRig.slideBaseZ + pull * 0.075;
+      } else {
+        const slideKick = this.slideActionTimer > 0 ? this.slideActionTimer / 0.095 : 0;
+        liveRig.slideOrBolt.rotation.z = 0;
+        liveRig.slideOrBolt.position.z = liveRig.slideBaseZ + slideKick * 0.045;
+      }
+    }
+    if (liveRig.pumpOrHandle && liveRig.pumpBaseZ !== undefined) {
+      if (this.shotgunPumpTimer > 0) {
+        const pp = 1 - this.shotgunPumpTimer / 0.48;
+        const pumpPull = pp > 0.25 ? Math.sin(((pp - 0.25) / 0.75) * Math.PI) : 0;
+        liveRig.pumpOrHandle.position.z = liveRig.pumpBaseZ + pumpPull * 0.075;
+      } else {
+        liveRig.pumpOrHandle.position.z = liveRig.pumpBaseZ;
+      }
+    }
+    if (liveRig.magMesh && liveRig.magBaseY !== undefined) {
+      if (this.state.isReloading && this.state.reloadDuration > 0) {
+        const rp = Math.min(1, this.state.reloadTimer / this.state.reloadDuration);
+        const seatRatio = activeSpec.reloadCancelRatio;
+        const dropNorm =
+          rp < seatRatio
+            ? Math.sin((rp / seatRatio) * Math.PI * 0.5)
+            : Math.max(0, 1 - (rp - seatRatio) / Math.max(0.1, 1 - seatRatio));
+        liveRig.magMesh.position.y = liveRig.magBaseY - dropNorm * 0.14;
+      } else {
+        liveRig.magMesh.position.y = liveRig.magBaseY;
+      }
+    }
+    if (liveRig.rotaryGroup) {
+      liveRig.rotaryGroup.rotation.z = this.chaingunSpinAngle;
+    }
+
     // 5. Sandbag Barricades, Mystery Box, Grenades/Claymores/Lava, High Tide Spawner & AI
     this.updateMysteryBoxVisuals(simDt);
 
@@ -3228,7 +3360,12 @@ export class GameEngine {
       this.camera,
       this.playerX,
       this.playerZ,
-      this.pools.rombies
+      this.pools.rombies,
+      this.riotDuo.npcs,
+      () => {
+        this.audio.playDoorAutoLatch();
+        this.pushHudSnapshot();
+      }
     );
 
     let activeLivingCount = this.pools.getActiveLivingCount();
@@ -3321,7 +3458,37 @@ export class GameEngine {
           activeLivingCount = Math.max(0, activeLivingCount - blastKills);
         }
         this.pushHudSnapshot(activeLivingCount);
-      }
+      },
+      (bashRes) => {
+        const target = this.pools.rombies[bashRes.zombieIndex];
+        if (!target || !target.active || target.isDying) return;
+        this.audio.playRiotShieldBash();
+        this.pools.spawnSparks(bashRes.impactX, bashRes.impactY, bashRes.impactZ, 7, 0x7cdbff);
+        target.stunTimer = Math.max(target.stunTimer, bashRes.stunS);
+        target.attackState = 'chase';
+        target.isWindingUp = false;
+        target.attackStateTimer = 0;
+        target.targetVx = 0;
+        target.targetVz = 0;
+        const bashHit = this.applyRombieHit(
+          bashRes.zombieIndex,
+          target.x,
+          1.15,
+          target.z,
+          false,
+          bashRes.damage,
+          {
+            awardHitPoints: false,
+            knockbackX: bashRes.knockbackX,
+            knockbackZ: bashRes.knockbackZ,
+          }
+        );
+        if (bashHit.killed) {
+          activeLivingCount = Math.max(0, activeLivingCount - 1);
+          this.pushHudSnapshot(activeLivingCount);
+        }
+      },
+      this.state.wave
     );
 
     this.ai.update(

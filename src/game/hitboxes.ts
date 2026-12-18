@@ -529,7 +529,7 @@ export function raycastArmoryDoors(
   maxDist: number,
   doors: readonly ArmoryDoorBallisticTarget[],
   doorHeight = 2.6,
-  wallHeight = 4.2,
+  wallHeight = CONFIG.ARMORY_BOUNDS.height,
   viewportMinY = 1.05,
   viewportMaxY = 1.65,
   outHit?: WorldHitResult
@@ -665,7 +665,7 @@ export function raycastArmoryWindows(
   windows: readonly ArmoryWindowBallisticTarget[],
   sillY = 0.95,
   lintelY = 2.15,
-  wallHeight = 4.2,
+  wallHeight = CONFIG.ARMORY_BOUNDS.height,
   jambWidth = 0.2,
   outHit?: WorldHitResult
 ): number {
