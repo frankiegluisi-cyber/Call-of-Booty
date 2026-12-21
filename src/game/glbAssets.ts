@@ -14,7 +14,7 @@ export const GLB_MODEL_URLS = {
   printstreamWeapons: '/models/printstream_weapons.glb',
   scifiWeapons: '/models/scifi_weapons.glb',
   treasureChest: '/models/treasure_chest.glb',
-  zombieSoldier: '/models/zombie_soldier.glb',
+  zombieSoldier: '/models/zombie_walk.glb',
   zombieFemale: '/models/zombie_female.glb',
   containersBarrels: '/models/containers_barrels.glb',
 } as const;
@@ -24,7 +24,7 @@ export const GLB_SOURCE_FILENAMES: Record<keyof typeof GLB_MODEL_URLS, string> =
   printstreamWeapons: 'printstream_weapons_pack (1).glb',
   scifiWeapons: 'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
   treasureChest: 'treasure_chest (1).glb',
-  zombieSoldier: 'zombie (1).glb',
+  zombieSoldier: 'animated_scary_zombie_walking_loop (1).glb',
   zombieFemale: 'zombie_female_model (1).glb',
   containersBarrels: 'modular_containers_and_barrells_pack_game_ready (1).glb',
 };
@@ -218,6 +218,26 @@ export function createSpecGlossPlugin(parser: {
       return Promise.all(pending);
     },
   };
+}
+
+/**
+ * Clones an AnimationClip and pins X/Z translation on Hips root position tracks
+ * to 0 while preserving Y vertical bob so the character stays centered on its hitbox.
+ */
+export function pinRootPositionXZ(clip: THREE.AnimationClip): THREE.AnimationClip {
+  const tracks = clip.tracks.map((track) => {
+    if (track.name.endsWith('.position') && /(?:^|\.)(?:mixamorig:?)?hips/i.test(track.name)) {
+      const cloned = track.clone();
+      const vals = cloned.values;
+      for (let i = 0; i + 2 < vals.length; i += 3) {
+        vals[i] = 0;
+        vals[i + 2] = 0;
+      }
+      return cloned;
+    }
+    return track;
+  });
+  return new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
 }
 
 /**
@@ -732,13 +752,24 @@ export class GlbAssetManager {
     const sampleSoldier = soldierGltf
       ? this.extractPrimaryMaterial(soldierGltf.scene, 'world')
       : null;
+    if (sampleSoldier) {
+      // Force yaku_zombie_material (exported with alphaMode: BLEND) to an opaque shared MeshLambertMaterial
+      sampleSoldier.transparent = false;
+      sampleSoldier.alphaTest = 0;
+      sampleSoldier.opacity = 1;
+      sampleSoldier.depthWrite = true;
+      sampleSoldier.color.setHex(0xffffff);
+      sampleSoldier.emissive.setHex(0x000000);
+      sampleSoldier.needsUpdate = true;
+    }
     const sampleFemale = femaleGltf
       ? this.extractPrimaryMaterial(femaleGltf.scene, 'world')
       : null;
-    const soldierClip =
+    const rawSoldierClip =
       soldierGltf?.animations?.find((clip) => clip.name === 'mixamo.com' && clip.duration > 0.05) ??
       soldierGltf?.animations?.find((clip) => clip.duration > 0.05) ??
       null;
+    const soldierClip = rawSoldierClip ? pinRootPositionXZ(rawSoldierClip) : null;
     const femaleClip = femaleGltf?.animations?.find((clip) => clip.duration > 0.05) ?? null;
 
     for (let i = 0; i < pools.rombies.length; i++) {
@@ -752,9 +783,15 @@ export class GlbAssetManager {
 
       const clone = SkeletonUtils.clone(sourceGltf.scene);
       const coatTint = r.archetype === 'quartermaster' ? 0xb7a6cc : 0xffffff;
-      const slotMat = this.trackMat(baseMat.clone()) as THREE.MeshLambertMaterial;
-      slotMat.color.setHex(coatTint);
-      slotMat.emissive.setHex(0x000000);
+      let slotMat: THREE.MeshLambertMaterial;
+      if (isFemaleSlot) {
+        slotMat = this.trackMat(baseMat.clone()) as THREE.MeshLambertMaterial;
+        slotMat.color.setHex(coatTint);
+        slotMat.emissive.setHex(0x000000);
+      } else {
+        // Share the single opaque MeshLambertMaterial across all male zombies (zero per-slot cloning)
+        slotMat = baseMat;
+      }
 
       clone.traverse((obj) => {
         if (!(obj as THREE.Mesh).isMesh) return;
@@ -839,7 +876,9 @@ export class GlbAssetManager {
       r.rig.glbRoot = wrap;
       r.rig.glbHeadBone = headBone;
       r.rig.glbMixer = mixer;
-      r.rig.flashMaterial = slotMat;
+      if (isFemaleSlot) {
+        r.rig.flashMaterial = slotMat;
+      }
       r.rig.baseCoatColor = coatTint;
 
       if (r.rig.proceduralMeshes) {
