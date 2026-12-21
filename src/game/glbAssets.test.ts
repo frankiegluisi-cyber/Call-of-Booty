@@ -13,6 +13,7 @@ import {
   findMeshByNameOrSub,
   findObjectByName,
   normalizeObjectToBox,
+  pinRootPositionXZ,
 } from './glbAssets';
 import { AssetFactory } from './assets';
 import { ALL_WEAPONS } from './config';
@@ -147,3 +148,19 @@ test('AssetFactory.setExternalModelFactory registers overrides and falls back cl
     else (globalThis as { document?: unknown }).document = prevDoc;
   }
 });
+
+test('pinRootPositionXZ zeroes Hips_01 X/Z translation while preserving Y bob and other tracks', () => {
+  const hipsPos = new THREE.VectorKeyframeTrack('Hips_01.position', [0, 1], [12, 95, -8, -15, 102, 24]);
+  const spinePos = new THREE.VectorKeyframeTrack('Spine_02.position', [0, 1], [1, 11, 2, 1, 11, 2]);
+  const srcClip = new THREE.AnimationClip('Animation', 1, [hipsPos, spinePos]);
+
+  const pinned = pinRootPositionXZ(srcClip);
+  assert.equal(pinned.name, 'Animation');
+  assert.equal(pinned.duration, 1);
+  assert.deepEqual(Array.from(pinned.tracks[0].values), [0, 95, 0, 0, 102, 0]);
+  // Original track is not mutated
+  assert.deepEqual(Array.from(hipsPos.values), [12, 95, -8, -15, 102, 24]);
+  // Non-hips track is preserved
+  assert.deepEqual(Array.from(pinned.tracks[1].values), [1, 11, 2, 1, 11, 2]);
+});
+

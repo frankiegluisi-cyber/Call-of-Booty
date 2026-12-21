@@ -9,7 +9,7 @@ const GLB_ASSET_MAP: Record<string, string> = {
   'printstream_weapons.glb': 'printstream_weapons_pack (1).glb',
   'scifi_weapons.glb': 'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
   'treasure_chest.glb': 'treasure_chest (1).glb',
-  'zombie_soldier.glb': 'zombie (1).glb',
+  'zombie_walk.glb': 'animated_scary_zombie_walking_loop (1).glb',
   'zombie_female.glb': 'zombie_female_model (1).glb',
   'containers_barrels.glb': 'modular_containers_and_barrells_pack_game_ready (1).glb',
 };
