@@ -735,13 +735,18 @@ export class GlbAssetManager {
     const sampleFemale = femaleGltf
       ? this.extractPrimaryMaterial(femaleGltf.scene, 'world')
       : null;
-    const femaleClip = femaleGltf?.animations?.[0] ?? null;
+    const soldierClip =
+      soldierGltf?.animations?.find((clip) => clip.name === 'mixamo.com' && clip.duration > 0.05) ??
+      soldierGltf?.animations?.find((clip) => clip.duration > 0.05) ??
+      null;
+    const femaleClip = femaleGltf?.animations?.find((clip) => clip.duration > 0.05) ?? null;
 
     for (let i = 0; i < pools.rombies.length; i++) {
       const r = pools.rombies[i];
       const isFemaleSlot = r.archetype === 'cutthroat';
       const sourceGltf = isFemaleSlot ? femaleGltf : soldierGltf;
       const baseMat = isFemaleSlot ? sampleFemale : sampleSoldier;
+      const walkClip = isFemaleSlot ? femaleClip : soldierClip;
       if (!sourceGltf || !baseMat) continue;
       if (r.rig.glbRoot) continue;
 
@@ -758,23 +763,33 @@ export class GlbAssetManager {
         mesh.frustumCulled = false;
       });
 
-      // Pose World War soldier zombie out of T-pose into outstretched zombie gait BEFORE measuring bounds
+      // Fallback only: if the soldier GLB lacks a walk clip, pose arms out of T-pose BEFORE measuring bounds
       let headBone: THREE.Object3D | null = null;
       if (!isFemaleSlot) {
-        const leftArm = findObjectByName(clone, 'LeftArm_09');
-        const rightArm = findObjectByName(clone, 'RightArm_033');
-        const leftFore = findObjectByName(clone, 'LeftForeArm_010');
-        const rightFore = findObjectByName(clone, 'RightForeArm_034');
-        if (leftArm) {
-          leftArm.rotation.x += 1.05;
-          leftArm.rotation.z -= 0.72;
+        if (!walkClip) {
+          const leftArm = findObjectByName(clone, 'LeftArm_09');
+          const rightArm = findObjectByName(clone, 'RightArm_033');
+          const leftFore = findObjectByName(clone, 'LeftForeArm_010');
+          const rightFore = findObjectByName(clone, 'RightForeArm_034');
+          if (leftArm) {
+            leftArm.rotation.order = 'YXZ';
+            leftArm.rotation.y -= 1.25;
+            leftArm.rotation.z -= 0.22;
+          }
+          if (rightArm) {
+            rightArm.rotation.order = 'YXZ';
+            rightArm.rotation.y += 1.25;
+            rightArm.rotation.z += 0.22;
+          }
+          if (leftFore) {
+            leftFore.rotation.y -= 0.25;
+            leftFore.rotation.z += 0.15;
+          }
+          if (rightFore) {
+            rightFore.rotation.y += 0.25;
+            rightFore.rotation.z -= 0.15;
+          }
         }
-        if (rightArm) {
-          rightArm.rotation.x += 1.05;
-          rightArm.rotation.z += 0.72;
-        }
-        if (leftFore) leftFore.rotation.x += 0.25;
-        if (rightFore) rightFore.rotation.x += 0.25;
         headBone = findObjectByName(clone, 'Head_06');
       } else {
         headBone = findObjectByName(clone, 'mixamorig:Head_06') ?? findObjectByName(clone, 'Head_06');
@@ -809,11 +824,11 @@ export class GlbAssetManager {
       clone.position.y -= scaledBox.min.y;
 
       let mixer: THREE.AnimationMixer | null = null;
-      if (isFemaleSlot && femaleClip) {
+      if (walkClip) {
         mixer = new THREE.AnimationMixer(clone);
-        const action = mixer.clipAction(femaleClip);
+        const action = mixer.clipAction(walkClip);
         action.play();
-        action.time = r.gaitPhase % Math.max(0.1, femaleClip.duration);
+        action.time = r.gaitPhase % Math.max(0.1, walkClip.duration);
         mixer.update(0);
         this.mixers.push(mixer);
       }
@@ -1009,7 +1024,10 @@ export class GlbAssetManager {
 
   public dispose(): void {
     this.disposed = true;
-    for (const m of this.mixers) m.stopAllAction();
+    for (const m of this.mixers) {
+      m.stopAllAction();
+      m.uncacheRoot(m.getRoot());
+    }
     this.mixers.length = 0;
 
     for (const obj of this.attachedObjects) {

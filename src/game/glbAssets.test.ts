@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import {
   GLB_MODEL_URLS,
@@ -23,7 +24,7 @@ test('All 7 GLB source files exist on disk and match GLB_MODEL_URLS keys', () =>
   assert.equal(urlKeys.length, 7);
   assert.deepEqual(Object.keys(GLB_WORLD_PLACEMENTS), ['deagleDisplay']);
 
-  const repoRoot = path.resolve(import.meta.dirname, '../..');
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   for (const key of fileKeys as Array<keyof typeof GLB_SOURCE_FILENAMES>) {
     const filePath = path.join(repoRoot, GLB_SOURCE_FILENAMES[key]);
     assert.equal(fs.existsSync(filePath), true, `Missing GLB file: ${filePath}`);
