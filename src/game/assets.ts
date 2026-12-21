@@ -2480,8 +2480,15 @@ export class AssetFactory {
         map: this.createStationSignTexture('MYSTERY BOX', '950 DOUBLOONS', '#3ef0a0', '#121821'),
       })
     );
+    const signPostMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x2b303a, flatShading: true })
+    );
+    const signPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 1.56, 0.08)), signPostMat);
+    signPost.position.set(-0.56, 0.78, 0);
+    root.add(signPost);
+
     const plaque = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.42, 0.48)), signMat);
-    plaque.position.set(0.55, 0.34, 0);
+    plaque.position.set(-0.51, 1.58, 0);
     plaque.rotation.y = Math.PI / 2;
     root.add(plaque);
 

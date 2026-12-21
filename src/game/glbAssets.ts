@@ -13,26 +13,20 @@ export const GLB_MODEL_URLS = {
   botanicPistol: '/models/botanic_pistol.glb',
   printstreamWeapons: '/models/printstream_weapons.glb',
   scifiWeapons: '/models/scifi_weapons.glb',
-  modernWeapons: '/models/modern_weapons.glb',
   treasureChest: '/models/treasure_chest.glb',
   zombieSoldier: '/models/zombie_soldier.glb',
   zombieFemale: '/models/zombie_female.glb',
   containersBarrels: '/models/containers_barrels.glb',
-  industrialBuilding: '/models/industrial_building.glb',
-  island: '/models/island.glb',
 } as const;
 
 export const GLB_SOURCE_FILENAMES: Record<keyof typeof GLB_MODEL_URLS, string> = {
   botanicPistol: 'stylized_low_poly_botanic_pistol (1).glb',
   printstreamWeapons: 'printstream_weapons_pack (1).glb',
   scifiWeapons: 'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
-  modernWeapons: 'polygonal_modern_weapons_collection_1 (1).glb',
   treasureChest: 'treasure_chest (1).glb',
   zombieSoldier: 'zombie (1).glb',
   zombieFemale: 'zombie_female_model (1).glb',
   containersBarrels: 'modular_containers_and_barrells_pack_game_ready (1).glb',
-  industrialBuilding: 'low-poly_industrial_building (1).glb',
-  island: 'island (1).glb',
 };
 
 export const GLB_WEAPON_ASSIGNMENTS: Record<
@@ -102,11 +96,6 @@ export const GLB_WEAPON_ASSIGNMENTS: Record<
 };
 
 export const GLB_WORLD_PLACEMENTS = {
-  westWarehouse: { x: -32.5, y: 0, z: -5.0, rotY: Math.PI / 2, targetHeight: 9.5 },
-  northWarehouse: { x: -14.0, y: 0, z: -33.5, rotY: 0, targetHeight: 9.5 },
-  horizonIsland: { x: 64.0, y: -1.6, z: -58.0, rotY: -0.6, targetWidth: 74.0, targetHeight: 15.0 },
-  armoryRackWest: { x: -7.4, y: 1.72, z: -3.4, rotY: Math.PI / 2, w: 2.35, h: 0.96, d: 0.1 },
-  armoryRackEast: { x: 7.4, y: 1.72, z: -4.1, rotY: -Math.PI / 2, w: 2.5, h: 0.96, d: 0.1 },
   deagleDisplay: { x: 3.22, y: 1.07, z: -4.42, rotY: 0.55, lengthM: 0.34 },
 } as const;
 
@@ -310,6 +299,7 @@ export function findObjectByName(root: THREE.Object3D, targetName: string): THRE
 export interface GlbRuntimeStatus {
   loadedUrls: string[];
   failedUrls: string[];
+  failedWeapons: string[];
   weaponsSwapped: string[];
   zombiesSwapped: number;
   worldSwapped: string[];
@@ -354,6 +344,7 @@ export class GlbAssetManager {
   private readonly status: GlbRuntimeStatus = {
     loadedUrls: [],
     failedUrls: [],
+    failedWeapons: [],
     weaponsSwapped: [],
     zombiesSwapped: 0,
     worldSwapped: [],
@@ -473,6 +464,7 @@ export class GlbAssetManager {
     holder.add(inner);
     holder.updateMatrixWorld(true);
     const rawBox = new THREE.Box3().setFromObject(holder);
+    if (rawBox.isEmpty()) return null;
     const sz = new THREE.Vector3();
     rawBox.getSize(sz);
     const maxLen = Math.max(0.001, sz.z);
@@ -592,11 +584,6 @@ export class GlbAssetManager {
         if (!gltf || !alive()) return;
         this.integrateWeapons(ctx, { [GLB_MODEL_URLS.scifiWeapons]: gltf }, null);
       }),
-      this.loadGltf(GLB_MODEL_URLS.modernWeapons).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateModernWeaponsRack(ctx.arena, gltf);
-        recordWorld('modern_weapons');
-      }),
       this.loadGltf(GLB_MODEL_URLS.treasureChest).then((gltf) => {
         if (!gltf || !alive()) return;
         this.integrateMysteryBoxChest(ctx.arena, gltf);
@@ -615,16 +602,6 @@ export class GlbAssetManager {
         this.integrateContainersAndBarrels(ctx.arena, gltf);
         recordWorld('containers_barrels');
       }),
-      this.loadGltf(GLB_MODEL_URLS.industrialBuilding).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateIndustrialBuildings(ctx.arena, gltf);
-        recordWorld('industrial_building');
-      }),
-      this.loadGltf(GLB_MODEL_URLS.island).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateHorizonIsland(ctx.arena, gltf);
-        recordWorld('island');
-      }),
     ];
 
     await Promise.allSettled(tasks);
@@ -640,6 +617,26 @@ export class GlbAssetManager {
       const assign = GLB_WEAPON_ASSIGNMENTS[weaponId];
       const gltf = weaponGltfs[assign.url];
       if (!gltf) continue;
+
+      // Hot-swap into the already-mounted live viewmodel rig while preserving muzzleFlash & anchors
+      const liveRig = ctx.viewmodels[weaponId];
+      const model = this.buildWeaponMeshFromGltf(
+        gltf,
+        assign.meshName,
+        assign.lengthM,
+        assign.rotateX ?? 0,
+        assign.rotateY ?? 0
+      );
+      if (!model) {
+        console.warn(
+          `[GLB] Falling back to procedural viewmodel for weapon "${weaponId}": could not build mesh "${assign.meshName}"`
+        );
+        if (!this.status.failedWeapons.includes(weaponId)) {
+          this.status.failedWeapons.push(weaponId);
+          this.publishStatus();
+        }
+        continue;
+      }
 
       // Register factory so future createWeaponViewmodel() calls also use the GLB
       ctx.assets.setExternalModelFactory(weaponId, (ap) => {
@@ -669,20 +666,7 @@ export class GlbAssetManager {
         return { root, muzzleFlash: flash, attachPoints: ap };
       });
 
-      // Hot-swap into the already-mounted live viewmodel rig while preserving muzzleFlash & anchors
-      const liveRig = ctx.viewmodels[weaponId];
       if (!liveRig) continue;
-      const model = this.buildWeaponMeshFromGltf(
-        gltf,
-        assign.meshName,
-        assign.lengthM,
-        assign.rotateX ?? 0,
-        assign.rotateY ?? 0
-      );
-      if (!model) {
-        console.warn(`[GLB] Could not locate mesh "${assign.meshName}" for weapon ${weaponId}`);
-        continue;
-      }
 
       // Align rear-to-muzzle along the weapon's existing muzzlePoint anchor
       const box = new THREE.Box3().setFromObject(model);
@@ -721,25 +705,6 @@ export class GlbAssetManager {
         this.attachedObjects.push(deagle);
       }
     }
-  }
-
-  private integrateModernWeaponsRack(arena: ArenaBuildResult, gltf: GLTF): void {
-    const template = this.buildMergedStaticGroup(gltf.scene, 'world');
-    if (template.children.length === 0) return;
-
-    const placeRack = (cfg: { x: number; y: number; z: number; rotY: number; w: number; h: number; d: number }) => {
-      const clone = template.clone(true);
-      normalizeObjectToBox(clone, cfg.w, cfg.h, cfg.d, 'center', true);
-      const wrap = new THREE.Group();
-      wrap.add(clone);
-      wrap.position.set(cfg.x, cfg.y, cfg.z);
-      wrap.rotation.y = cfg.rotY;
-      arena.group.add(wrap);
-      this.attachedObjects.push(wrap);
-    };
-
-    placeRack(GLB_WORLD_PLACEMENTS.armoryRackWest);
-    placeRack(GLB_WORLD_PLACEMENTS.armoryRackEast);
   }
 
   private integrateMysteryBoxChest(arena: ArenaBuildResult, gltf: GLTF): void {
@@ -819,19 +784,29 @@ export class GlbAssetManager {
       const targetH = isFemaleSlot ? 1.72 : 1.78;
       clone.updateMatrixWorld(true);
       const rawBox = new THREE.Box3().setFromObject(clone);
-      const rawSize = new THREE.Vector3();
-      if (!rawBox.isEmpty()) {
-        rawBox.getSize(rawSize);
-        const hScale = targetH / Math.max(0.001, rawSize.y);
-        clone.scale.multiplyScalar(hScale);
-        clone.updateMatrixWorld(true);
-        const scaledBox = new THREE.Box3().setFromObject(clone);
-        const scaledCenter = new THREE.Vector3();
-        scaledBox.getCenter(scaledCenter);
-        clone.position.x -= scaledCenter.x;
-        clone.position.z -= scaledCenter.z;
-        clone.position.y -= scaledBox.min.y;
+      if (rawBox.isEmpty()) {
+        console.warn(
+          `[GLB] Skipping empty zombie GLB clone for slot ${i} (${r.archetype}); keeping procedural mesh`
+        );
+        continue;
       }
+      const rawSize = new THREE.Vector3();
+      rawBox.getSize(rawSize);
+      const hScale = targetH / Math.max(0.001, rawSize.y);
+      clone.scale.multiplyScalar(hScale);
+      clone.updateMatrixWorld(true);
+      const scaledBox = new THREE.Box3().setFromObject(clone);
+      if (scaledBox.isEmpty()) {
+        console.warn(
+          `[GLB] Skipping degenerate zombie GLB bounds for slot ${i} (${r.archetype}); keeping procedural mesh`
+        );
+        continue;
+      }
+      const scaledCenter = new THREE.Vector3();
+      scaledBox.getCenter(scaledCenter);
+      clone.position.x -= scaledCenter.x;
+      clone.position.z -= scaledCenter.z;
+      clone.position.y -= scaledBox.min.y;
 
       let mixer: THREE.AnimationMixer | null = null;
       if (isFemaleSlot && femaleClip) {
@@ -875,6 +850,12 @@ export class GlbAssetManager {
     return this.trackMat(convertMaterialForPolicy(found, role)) as THREE.MeshLambertMaterial;
   }
 
+  private isValidReplacementGroup(obj: THREE.Object3D): boolean {
+    if (obj.children.length === 0) return false;
+    obj.updateMatrixWorld(true);
+    return !new THREE.Box3().setFromObject(obj).isEmpty();
+  }
+
   private integrateContainersAndBarrels(arena: ArenaBuildResult, gltf: GLTF): void {
     const matCache = new Map<string, THREE.MeshLambertMaterial>();
     const containerNodes = [
@@ -885,9 +866,15 @@ export class GlbAssetManager {
     const barrelNode = findObjectByName(gltf.scene, 'Cylinder_328');
 
     const slots = arena.glbSlots;
-    const containerTemplates = containerNodes.map((n) => this.cloneSubObjectWorldBaked(n, matCache));
-    const crateTemplate = crateNode ? this.cloneSubObjectWorldBaked(crateNode, matCache) : null;
-    const barrelTemplate = barrelNode ? this.cloneSubObjectWorldBaked(barrelNode, matCache) : null;
+    const containerTemplates = containerNodes
+      .map((n) => this.cloneSubObjectWorldBaked(n, matCache))
+      .filter((tpl) => this.isValidReplacementGroup(tpl));
+    const rawCrateTemplate = crateNode ? this.cloneSubObjectWorldBaked(crateNode, matCache) : null;
+    const crateTemplate =
+      rawCrateTemplate && this.isValidReplacementGroup(rawCrateTemplate) ? rawCrateTemplate : null;
+    const rawBarrelTemplate = barrelNode ? this.cloneSubObjectWorldBaked(barrelNode, matCache) : null;
+    const barrelTemplate =
+      rawBarrelTemplate && this.isValidReplacementGroup(rawBarrelTemplate) ? rawBarrelTemplate : null;
 
     // 1. Replace Courtyard Cargo Containers matching exact obstacle AABBs
     const containerObs = ARENA_OBSTACLES.filter((o) => o.kind === 'container');
@@ -903,6 +890,8 @@ export class GlbAssetManager {
       normalizeObjectToBox(clone, w, obs.height, d, 'bottom', false);
       clone.position.x += cx;
       clone.position.z += cz;
+      if (!this.isValidReplacementGroup(clone)) return;
+
       arena.group.add(clone);
       this.attachedObjects.push(clone);
 
@@ -915,12 +904,16 @@ export class GlbAssetManager {
 
     // 2. Replace Static Courtyard Crates & Pier Cover Crates
     if (crateTemplate) {
-      if (slots?.staticCrateMesh) {
-        slots.staticCrateMesh.visible = false;
-        this.restoredMeshes.push(slots.staticCrateMesh);
-      }
+      let staticCrateExpected = 0;
+      let staticCrateReplaced = 0;
+      let pierCrateExpected = 0;
+      let pierCrateReplaced = 0;
+
       for (const obs of ARENA_OBSTACLES) {
         if (obs.kind !== 'crate') continue;
+        if (obs.requiresPierUnlocked) pierCrateExpected += 1;
+        else staticCrateExpected += 1;
+
         const w = obs.maxX - obs.minX;
         const d = obs.maxZ - obs.minZ;
         const cx = (obs.minX + obs.maxX) * 0.5;
@@ -938,11 +931,23 @@ export class GlbAssetManager {
         topClone.position.y += obs.height;
         topClone.position.z += cz - d * 0.12;
 
+        if (!this.isValidReplacementGroup(baseClone) || !this.isValidReplacementGroup(topClone)) {
+          continue;
+        }
+
         const targetGroup = obs.requiresPierUnlocked ? arena.pierCoverGroup : arena.group;
         targetGroup.add(baseClone, topClone);
         this.attachedObjects.push(baseClone, topClone);
+
+        if (obs.requiresPierUnlocked) pierCrateReplaced += 1;
+        else staticCrateReplaced += 1;
       }
-      if (slots) {
+
+      if (slots?.staticCrateMesh && staticCrateExpected > 0 && staticCrateReplaced === staticCrateExpected) {
+        slots.staticCrateMesh.visible = false;
+        this.restoredMeshes.push(slots.staticCrateMesh);
+      }
+      if (slots && pierCrateExpected > 0 && pierCrateReplaced === pierCrateExpected) {
         for (const oldPierCrate of slots.pierCrateMeshes) {
           oldPierCrate.visible = false;
           this.restoredMeshes.push(oldPierCrate);
@@ -954,23 +959,31 @@ export class GlbAssetManager {
     if (barrelTemplate) {
       const debrisObs = ARENA_OBSTACLES.find((o) => o.kind === 'debris');
       if (debrisObs && slots) {
-        for (const oldBarrel of slots.debrisBarrelMeshes) {
-          oldBarrel.visible = false;
-          this.restoredMeshes.push(oldBarrel);
-        }
         const cx = (debrisObs.minX + debrisObs.maxX) * 0.5;
         const cz = (debrisObs.minZ + debrisObs.maxZ) * 0.5;
         const bCoords: [number, number][] = [
           [cx - 0.35, cz - 1.4],
           [cx + 0.25, cz + 1.5],
         ];
+        const validBarrels: THREE.Object3D[] = [];
         for (const [bx, bz] of bCoords) {
           const bClone = barrelTemplate.clone(true);
           normalizeObjectToBox(bClone, 0.85, 1.12, 0.85, 'bottom', true);
           bClone.position.x += bx;
           bClone.position.z += bz;
-          arena.debrisGateGroup.add(bClone);
-          this.attachedObjects.push(bClone);
+          if (this.isValidReplacementGroup(bClone)) {
+            validBarrels.push(bClone);
+          }
+        }
+        if (validBarrels.length === bCoords.length) {
+          for (const bClone of validBarrels) {
+            arena.debrisGateGroup.add(bClone);
+            this.attachedObjects.push(bClone);
+          }
+          for (const oldBarrel of slots.debrisBarrelMeshes) {
+            oldBarrel.visible = false;
+            this.restoredMeshes.push(oldBarrel);
+          }
         }
       }
 
@@ -987,46 +1000,11 @@ export class GlbAssetManager {
         normalizeObjectToBox(bClone, 0.82, 1.08, 0.82, 'bottom', true);
         bClone.position.x += bx;
         bClone.position.z += bz;
+        if (!this.isValidReplacementGroup(bClone)) continue;
         arena.group.add(bClone);
         this.attachedObjects.push(bClone);
       }
     }
-  }
-
-  private integrateIndustrialBuildings(arena: ArenaBuildResult, gltf: GLTF): void {
-    const matCache = new Map<string, THREE.MeshLambertMaterial>();
-    const b1 = findObjectByName(gltf.scene, 'IndusrtyBuilding1');
-    const b2 = findObjectByName(gltf.scene, 'IndustryBuilding1D');
-    const sources = [b1, b2].filter(Boolean) as THREE.Object3D[];
-    if (sources.length === 0) return;
-
-    const placements = [
-      GLB_WORLD_PLACEMENTS.westWarehouse,
-      GLB_WORLD_PLACEMENTS.northWarehouse,
-    ];
-    placements.forEach((cfg, idx) => {
-      const baked = this.cloneSubObjectWorldBaked(sources[idx % sources.length], matCache);
-      baked.rotation.y = cfg.rotY;
-      normalizeObjectToBox(baked, 26, cfg.targetHeight, 14, 'bottom', true);
-      const wrap = new THREE.Group();
-      wrap.add(baked);
-      wrap.position.set(cfg.x, cfg.y, cfg.z);
-      arena.group.add(wrap);
-      this.attachedObjects.push(wrap);
-    });
-  }
-
-  private integrateHorizonIsland(arena: ArenaBuildResult, gltf: GLTF): void {
-    const mergedIsland = this.buildMergedStaticGroup(gltf.scene, 'world');
-    if (mergedIsland.children.length === 0) return;
-    const cfg = GLB_WORLD_PLACEMENTS.horizonIsland;
-    normalizeObjectToBox(mergedIsland, cfg.targetWidth, cfg.targetHeight, cfg.targetWidth, 'bottom', true);
-    const wrap = new THREE.Group();
-    wrap.add(mergedIsland);
-    wrap.position.set(cfg.x, cfg.y, cfg.z);
-    wrap.rotation.y = cfg.rotY;
-    arena.group.add(wrap);
-    this.attachedObjects.push(wrap);
   }
 
   public dispose(): void {

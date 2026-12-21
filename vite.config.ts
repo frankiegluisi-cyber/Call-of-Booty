@@ -8,13 +8,10 @@ const GLB_ASSET_MAP: Record<string, string> = {
   'botanic_pistol.glb': 'stylized_low_poly_botanic_pistol (1).glb',
   'printstream_weapons.glb': 'printstream_weapons_pack (1).glb',
   'scifi_weapons.glb': 'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
-  'modern_weapons.glb': 'polygonal_modern_weapons_collection_1 (1).glb',
   'treasure_chest.glb': 'treasure_chest (1).glb',
   'zombie_soldier.glb': 'zombie (1).glb',
   'zombie_female.glb': 'zombie_female_model (1).glb',
   'containers_barrels.glb': 'modular_containers_and_barrells_pack_game_ready (1).glb',
-  'industrial_building.glb': 'low-poly_industrial_building (1).glb',
-  'island.glb': 'island (1).glb',
 };
 
 const DRACO_DIR = path.resolve(

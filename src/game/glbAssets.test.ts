@@ -7,6 +7,7 @@ import {
   GLB_MODEL_URLS,
   GLB_SOURCE_FILENAMES,
   GLB_WEAPON_ASSIGNMENTS,
+  GLB_WORLD_PLACEMENTS,
   convertMaterialForPolicy,
   findMeshByNameOrSub,
   findObjectByName,
@@ -15,11 +16,12 @@ import {
 import { AssetFactory } from './assets';
 import { ALL_WEAPONS } from './config';
 
-test('All 10 GLB source files exist on disk and match GLB_MODEL_URLS keys', () => {
+test('All 7 GLB source files exist on disk and match GLB_MODEL_URLS keys', () => {
   const urlKeys = Object.keys(GLB_MODEL_URLS).sort();
   const fileKeys = Object.keys(GLB_SOURCE_FILENAMES).sort();
   assert.deepEqual(urlKeys, fileKeys);
-  assert.equal(urlKeys.length, 10);
+  assert.equal(urlKeys.length, 7);
+  assert.deepEqual(Object.keys(GLB_WORLD_PLACEMENTS), ['deagleDisplay']);
 
   const repoRoot = path.resolve(import.meta.dirname, '../..');
   for (const key of fileKeys as Array<keyof typeof GLB_SOURCE_FILENAMES>) {
