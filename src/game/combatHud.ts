@@ -96,10 +96,16 @@ export class CombatHudController {
   private readonly reticleHitPool: ReticleHitSlot[] = [];
   private readonly damagePool: DamageIndicatorSlot[] = [];
   private vignetteEl: HTMLElement | null = null;
+  private compassEl: HTMLElement | null = null;
+  private compassArrowEl: HTMLElement | null = null;
+  private compassDistEl: HTMLElement | null = null;
   private pointCursor = 0;
   private reticleHitCursor = 0;
   private damageCursor = 0;
   private lastVignetteOpacity = -1;
+  private lastCompassVisible = false;
+  private lastCompassDeg = -9999;
+  private lastCompassDist = -1;
 
   constructor() {
     for (let i = 0; i < FLOATING_POINT_POOL_SIZE; i++) {
@@ -140,6 +146,9 @@ export class CombatHudController {
   public refreshDom(): void {
     if (typeof document === 'undefined') return;
     this.vignetteEl = document.getElementById('damage-vignette');
+    this.compassEl = document.getElementById('last-rombie-compass');
+    this.compassArrowEl = document.getElementById('last-rombie-arrow');
+    this.compassDistEl = document.getElementById('last-rombie-dist');
 
     const fpRoot = document.getElementById('floating-points-layer');
     for (let i = 0; i < FLOATING_POINT_POOL_SIZE; i++) {
@@ -162,6 +171,9 @@ export class CombatHudController {
         : null;
     }
     this.lastVignetteOpacity = -1;
+    this.lastCompassVisible = false;
+    this.lastCompassDeg = -9999;
+    this.lastCompassDist = -1;
   }
 
   public spawnPointsPopup(amount: number, kind: FloatingPointKind): void {
@@ -365,6 +377,41 @@ export class CombatHudController {
     }
   }
 
+  public updateLastRombieCompass(
+    active: boolean,
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    targetX: number,
+    targetZ: number
+  ): void {
+    const el = this.compassEl;
+    if (!el) return;
+    if (!active) {
+      if (this.lastCompassVisible) {
+        this.lastCompassVisible = false;
+        el.style.opacity = '0';
+      }
+      return;
+    }
+    if (!this.lastCompassVisible) {
+      this.lastCompassVisible = true;
+      el.style.opacity = '1';
+    }
+    const deg = Math.round(
+      computeDamageIndicatorBearingDeg(playerX, playerZ, playerYaw, targetX, targetZ)
+    );
+    if (deg !== this.lastCompassDeg && this.compassArrowEl) {
+      this.lastCompassDeg = deg;
+      this.compassArrowEl.style.transform = `rotate(${deg}deg)`;
+    }
+    const distM = Math.round(Math.hypot(targetX - playerX, targetZ - playerZ));
+    if (distM !== this.lastCompassDist && this.compassDistEl) {
+      this.lastCompassDist = distM;
+      this.compassDistEl.textContent = `LAST ROMBIE · ${distM}m`;
+    }
+  }
+
   public reset(): void {
     for (let i = 0; i < FLOATING_POINT_POOL_SIZE; i++) {
       this.pointsPool[i].active = false;
@@ -393,6 +440,12 @@ export class CombatHudController {
     this.lastVignetteOpacity = 0;
     if (this.vignetteEl) {
       this.vignetteEl.style.opacity = '0';
+    }
+    this.lastCompassVisible = false;
+    this.lastCompassDeg = -9999;
+    this.lastCompassDist = -1;
+    if (this.compassEl) {
+      this.compassEl.style.opacity = '0';
     }
   }
 }

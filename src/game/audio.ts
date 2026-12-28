@@ -708,7 +708,7 @@ export class AudioEngine {
     }
   }
 
-  public playHeadshotDing(): void {
+  public playHeadshotDing(streakLevel = 0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -718,13 +718,14 @@ export class AudioEngine {
     this.lastHeadshotTime = now;
 
     const out = this.getOutputBus(ctx);
+    const pitchScale = 1 + Math.min(6, Math.max(0, streakLevel)) * 0.055;
 
     // Bright metallic skull ping + harmonic overtone + bone-crunch burst
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(1560, now);
-    osc.frequency.exponentialRampToValueAtTime(2180, now + 0.045);
+    osc.frequency.setValueAtTime(1560 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(2180 * pitchScale, now + 0.045);
     gain.gain.setValueAtTime(0.19, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.185);
     osc.connect(gain).connect(out);
@@ -734,8 +735,8 @@ export class AudioEngine {
     const overtone = ctx.createOscillator();
     const oGain = ctx.createGain();
     overtone.type = 'triangle';
-    overtone.frequency.setValueAtTime(2650, now + 0.004);
-    overtone.frequency.exponentialRampToValueAtTime(3300, now + 0.052);
+    overtone.frequency.setValueAtTime(2650 * pitchScale, now + 0.004);
+    overtone.frequency.exponentialRampToValueAtTime(3300 * pitchScale, now + 0.052);
     oGain.gain.setValueAtTime(0.095, now + 0.004);
     oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
     overtone.connect(oGain).connect(out);
@@ -747,7 +748,7 @@ export class AudioEngine {
       crunch.buffer = this.noiseBuffer;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1850, now);
+      filter.frequency.setValueAtTime(1850 * pitchScale, now);
       filter.Q.value = 1.9;
       const cGain = ctx.createGain();
       cGain.gain.setValueAtTime(0.13, now);
@@ -756,6 +757,35 @@ export class AudioEngine {
       crunch.start(now);
       crunch.stop(now + 0.048);
     }
+  }
+
+  public playKillConfirm(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputBus(ctx);
+    const now = ctx.currentTime;
+
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(195, now);
+    thump.frequency.exponentialRampToValueAtTime(68, now + 0.04);
+    tGain.gain.setValueAtTime(0.12, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    thump.connect(tGain).connect(out);
+    thump.start(now);
+    thump.stop(now + 0.05);
+
+    const tick = ctx.createOscillator();
+    const kGain = ctx.createGain();
+    tick.type = 'sine';
+    tick.frequency.setValueAtTime(1280, now);
+    tick.frequency.exponentialRampToValueAtTime(920, now + 0.032);
+    kGain.gain.setValueAtTime(0.085, now);
+    kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+    tick.connect(kGain).connect(out);
+    tick.start(now);
+    tick.stop(now + 0.042);
   }
 
   public playBodyHit(): void {
@@ -1556,6 +1586,88 @@ export class AudioEngine {
     burst.connect(filter).connect(bGain).connect(out);
     burst.start(now);
     burst.stop(now + 0.09);
+  }
+
+  public playPowerUpChime(kind: 'max_ammo' | 'double_points' | 'insta_kill' | 'carpenter'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputBus(ctx);
+    const now = ctx.currentTime;
+
+    const notes =
+      kind === 'insta_kill'
+        ? [523.25, 659.25, 987.77]
+        : kind === 'double_points'
+        ? [587.33, 739.99, 1174.66]
+        : kind === 'carpenter'
+        ? [440, 554.37, 880]
+        : [523.25, 659.25, 1046.5];
+
+    for (let i = 0; i < notes.length; i++) {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i], t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    }
+  }
+
+  public playOverdriveActivate(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputBus(ctx);
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(220, now + 0.22);
+    sGain.gain.setValueAtTime(0.16, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    sub.connect(sGain).connect(out);
+    sub.start(now);
+    sub.stop(now + 0.36);
+
+    const chord = [440, 554.37, 659.25, 880];
+    for (let i = 0; i < chord.length; i++) {
+      const t = now + i * 0.035;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(chord[i], t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    }
+  }
+
+  public playStreakChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputBus(ctx);
+    const now = ctx.currentTime;
+
+    const freqs = [784, 1174.66];
+    for (let i = 0; i < freqs.length; i++) {
+      const t = now + i * 0.06;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    }
   }
 
   public dispose(): void {

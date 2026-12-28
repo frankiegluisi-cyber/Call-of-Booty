@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRadialDeadzone,
+  createEmptyActionState,
   DEFAULT_GAMEPAD_DEADZONE,
   evaluateTriggerHysteresis,
   GAMEPAD_BUTTON,
@@ -9,8 +10,11 @@ import {
   GamepadLike,
   MENU_REPEAT_INITIAL_DELAY_MS,
   MENU_REPEAT_INTERVAL_MS,
+  resolveGamepadAdsState,
   selectPreferredGamepad,
+  shouldIgnoreAccidentalTouch,
   shouldShowTouchControls,
+  stepGamepadSprintLatch,
   stepMenuRepeatDirection,
 } from './gamepad';
 
@@ -309,4 +313,169 @@ test('Optional dual-rumble haptics invokes playEffect safely and falls back sile
   });
   adapterBroken.handleConnected(gpBroken);
   assert.doesNotThrow(() => adapterBroken.rumble(50, 0.4, 0.4));
+});
+
+test('Non-standard HID trigger axis resting at 0 stays released (not stuck at 0.5) and clearAllState resets cleanly', () => {
+  const hidPad = makeMockGamepad({
+    id: 'Android HID Controller',
+    mapping: '',
+    axes: [0, 0, 0, 0, 0, 0, 0, 0], // axes[4..5] resting at 0
+  });
+  const adapter = new GamepadAdapter({
+    enabled: true,
+    getGamepads: () => [hidPad],
+    isDocumentHidden: () => false,
+  });
+  adapter.handleConnected(hidPad);
+
+  // Frame 1: resting at 0 must NOT map to 0.5 or engage LT/RT
+  let st = adapter.poll(16);
+  assert.equal(st.adsValue, 0);
+  assert.equal(st.fireValue, 0);
+  assert.equal(st.ads.held, false);
+  assert.equal(st.fire.held, false);
+
+  // Frame 2: deflect RT axis past rest epsilon -> engages cleanly
+  (hidPad.axes as number[])[5] = 0.85;
+  st = adapter.poll(16);
+  assert.ok(st.fireValue >= 0.8);
+  assert.equal(st.fire.held, true);
+  assert.equal(st.ads.held, false);
+
+  // Frame 3: clearAllState() resets trigger calibration and chord/button state
+  adapter.clearAllState();
+  assert.equal(adapter.state.fire.held, false);
+  assert.equal(adapter.state.ads.held, false);
+  assert.equal(adapter.state.fireValue, 0);
+
+  // Frame 4: resting at 0 again stays released
+  (hidPad.axes as number[])[5] = 0;
+  st = adapter.poll(16);
+  assert.equal(st.fireValue, 0);
+  assert.equal(st.fire.held, false);
+});
+
+test('LB+RB pressed within 100ms fires ultimate.pressed only with zero single tactical/grenade misfires', () => {
+  const gp = makeMockGamepad();
+  const adapter = new GamepadAdapter({
+    enabled: true,
+    chordWindowMs: 100,
+    getGamepads: () => [gp],
+    isDocumentHidden: () => false,
+  });
+  adapter.handleConnected(gp);
+
+  // Frame 1: press LB alone -> buffered, no tactical misfire
+  setBtn(gp, GAMEPAD_BUTTON.LB_L1, true, 1);
+  let st = adapter.poll(16);
+  assert.equal(st.tactical.pressed, false);
+  assert.equal(st.grenade.pressed, false);
+  assert.equal(st.ultimate.pressed, false);
+
+  // Frame 2 (48ms later, within 100ms window): press RB -> fires ultimate only
+  setBtn(gp, GAMEPAD_BUTTON.RB_R1, true, 1);
+  st = adapter.poll(48);
+  assert.equal(st.ultimate.pressed, true);
+  assert.equal(st.tactical.pressed, false);
+  assert.equal(st.grenade.pressed, false);
+
+  // Frame 3: staggered release (release LB first, RB still held) must NOT misfire grenade
+  setBtn(gp, GAMEPAD_BUTTON.LB_L1, false, 0);
+  st = adapter.poll(16);
+  assert.equal(st.ultimate.pressed, false);
+  assert.equal(st.grenade.pressed, false);
+  assert.equal(st.tactical.pressed, false);
+
+  // Frame 4: release RB -> chord resets cleanly
+  setBtn(gp, GAMEPAD_BUTTON.RB_R1, false, 0);
+  st = adapter.poll(16);
+  assert.equal(st.grenade.pressed, false);
+  assert.equal(st.tactical.pressed, false);
+});
+
+test('Single LB or RB fires tactical/grenade cleanly once 100ms chord window expires or on quick release', () => {
+  const gp = makeMockGamepad();
+  const adapter = new GamepadAdapter({
+    enabled: true,
+    chordWindowMs: 100,
+    getGamepads: () => [gp],
+    isDocumentHidden: () => false,
+  });
+  adapter.handleConnected(gp);
+
+  // Single LB held past 100ms window -> fires tactical.pressed once
+  setBtn(gp, GAMEPAD_BUTTON.LB_L1, true, 1);
+  let st = adapter.poll(16);
+  assert.equal(st.tactical.pressed, false);
+  st = adapter.poll(100);
+  assert.equal(st.tactical.pressed, true);
+  assert.equal(st.ultimate.pressed, false);
+
+  // Release LB, then quick-tap RB (press + release before 100ms) -> fires grenade on release
+  setBtn(gp, GAMEPAD_BUTTON.LB_L1, false, 0);
+  adapter.poll(16);
+  setBtn(gp, GAMEPAD_BUTTON.RB_R1, true, 1);
+  st = adapter.poll(16);
+  assert.equal(st.grenade.pressed, false);
+  setBtn(gp, GAMEPAD_BUTTON.RB_R1, false, 0);
+  st = adapter.poll(16);
+  assert.equal(st.grenade.pressed, true);
+  assert.equal(st.ultimate.pressed, false);
+});
+
+test('resolveGamepadAdsState exits ADS immediately on LT release in Hold mode and latches in Toggle mode', () => {
+  // Hold mode: releasing LT exits ADS immediately
+  const holdPressed = resolveGamepadAdsState('hold', { pressed: true, held: true, released: false }, false);
+  assert.equal(holdPressed.active, true);
+  const holdReleased = resolveGamepadAdsState('hold', { pressed: false, held: false, released: true }, false);
+  assert.equal(holdReleased.active, false);
+
+  // Toggle mode: press toggles on, release stays on, second press toggles off
+  const tog1 = resolveGamepadAdsState('toggle', { pressed: true, held: true, released: false }, false);
+  assert.equal(tog1.active, true);
+  const togHold = resolveGamepadAdsState('toggle', { pressed: false, held: false, released: true }, tog1.nextToggleActive);
+  assert.equal(togHold.active, true);
+  const tog2 = resolveGamepadAdsState('toggle', { pressed: true, held: true, released: false }, togHold.nextToggleActive);
+  assert.equal(tog2.active, false);
+});
+
+test('stepGamepadSprintLatch latches on forward push, stays latched on diagonal forward, and unlatches when <= 0.1', () => {
+  // Latch on straight forward
+  let latched = stepGamepadSprintLatch(false, true, 0, 0.9, true);
+  assert.equal(latched, true);
+
+  // Stays latched on diagonal forward deflection (e.g. moveX = 0.75, moveY = 0.22 and 0.6, 0.15)
+  latched = stepGamepadSprintLatch(latched, false, 0.75, 0.22, true);
+  assert.equal(latched, true);
+  latched = stepGamepadSprintLatch(latched, false, 0.6, 0.15, true);
+  assert.equal(latched, true);
+
+  // Unlatches when stick drops to strafe/backward/idle (moveY <= 0.1)
+  latched = stepGamepadSprintLatch(latched, false, 0.8, 0.05, true);
+  assert.equal(latched, false);
+});
+
+test('Separate left/right stick deadzones and accidental touch guard during active gamepad input', () => {
+  const gp = makeMockGamepad({
+    axes: [0.15, 0, 0.15, 0], // both sticks at 0.15
+  });
+  const adapter = new GamepadAdapter({
+    enabled: true,
+    leftDeadzone: 0.08,
+    rightDeadzone: 0.22,
+    getGamepads: () => [gp],
+    isDocumentHidden: () => false,
+  });
+  adapter.handleConnected(gp);
+
+  const st = adapter.poll(16);
+  assert.ok(st.moveX > 0, 'Left stick 0.15 should pass 0.08 leftDeadzone');
+  assert.equal(st.aimX, 0, 'Right stick 0.15 should be clamped by 0.22 rightDeadzone');
+
+  // Accidental touch ignored during active gamepad motion
+  assert.equal(shouldIgnoreAccidentalTouch('gamepad', true, true, st, 10), true);
+
+  // Idle gamepad after grace period allows intentional touch fallback
+  const idle = createEmptyActionState();
+  assert.equal(shouldIgnoreAccidentalTouch('gamepad', true, true, idle, 500), false);
 });

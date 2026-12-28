@@ -16,6 +16,7 @@ import {
   WorldSurfaceKind,
 } from './hitboxes';
 import type { ArmoryDoorState, ArmoryWindowState } from './armory';
+import type { PowerUpKind } from './state';
 
 export type RombieAttackState = 'chase' | 'windup' | 'lunge' | 'recover';
 
@@ -160,6 +161,20 @@ interface LavaPoolSlot {
 }
 
 const MAX_BALLISTIC_PROJECTILES = 16;
+const MAX_POWERUP_DROPS = 6;
+
+interface PowerUpDropSlot {
+  active: boolean;
+  kind: PowerUpKind;
+  x: number;
+  z: number;
+  life: number;
+  maxLife: number;
+  phase: number;
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+}
 
 interface BallisticProjectileSlot {
   active: boolean;
@@ -334,6 +349,7 @@ export class ObjectPools {
   private readonly lavaProjectiles: LavaProjectileSlot[] = [];
   private readonly lavaPools: LavaPoolSlot[] = [];
   private readonly ballisticProjectiles: BallisticProjectileSlot[] = [];
+  private readonly powerUps: PowerUpDropSlot[] = [];
   private tracerCursor = 0;
   private sparkCursor = 0;
   private smokeCursor = 0;
@@ -355,6 +371,9 @@ export class ObjectPools {
   private readonly lavaProjGeo: THREE.IcosahedronGeometry;
   private readonly lavaProjMat: THREE.MeshBasicMaterial;
   private readonly lavaPoolGeo: THREE.CircleGeometry;
+  private readonly powerUpCoreGeo: THREE.OctahedronGeometry;
+  private readonly powerUpRingGeo: THREE.RingGeometry;
+  private readonly powerUpMats: Record<PowerUpKind, THREE.MeshBasicMaterial>;
 
   constructor(scene: THREE.Scene, assets: AssetFactory) {
     // 1. Pre-allocate 45 Rombies (15 each archetype cycled across slots so any archetype can spawn without runtime allocation)
@@ -688,6 +707,38 @@ export class ObjectPools {
     }
     this.ballisticInstanced.instanceMatrix.needsUpdate = true;
     if (this.ballisticInstanced.instanceColor) this.ballisticInstanced.instanceColor.needsUpdate = true;
+
+    // 10. Pre-allocate 6 Pooled Power-Up Drops (Max Ammo, Double Doubloons, Insta-Kill, Carpenter)
+    this.powerUpCoreGeo = new THREE.OctahedronGeometry(0.3, 0);
+    this.powerUpRingGeo = new THREE.RingGeometry(0.38, 0.48, 20);
+    this.powerUpMats = {
+      max_ammo: new THREE.MeshBasicMaterial({ color: 0xf4be42 }),
+      double_points: new THREE.MeshBasicMaterial({ color: 0x3ef0a0 }),
+      insta_kill: new THREE.MeshBasicMaterial({ color: 0xff4d4d }),
+      carpenter: new THREE.MeshBasicMaterial({ color: 0x7cf8ff }),
+    };
+    for (let i = 0; i < MAX_POWERUP_DROPS; i++) {
+      const group = new THREE.Group();
+      const coreMesh = new THREE.Mesh(this.powerUpCoreGeo, this.powerUpMats.max_ammo);
+      const ringMesh = new THREE.Mesh(this.powerUpRingGeo, this.powerUpMats.max_ammo);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = -0.64;
+      group.add(coreMesh, ringMesh);
+      group.visible = false;
+      scene.add(group);
+      this.powerUps.push({
+        active: false,
+        kind: 'max_ammo',
+        x: 0,
+        z: 0,
+        life: 0,
+        maxLife: 22.0,
+        phase: i * 1.1,
+        group,
+        coreMesh,
+        ringMesh,
+      });
+    }
   }
 
   public spawnRombie(
@@ -1540,6 +1591,72 @@ export class ObjectPools {
     }
   }
 
+  public spawnPowerUpDrop(kind: PowerUpKind, x: number, z: number): boolean {
+    let slot: PowerUpDropSlot | null = null;
+    for (let i = 0; i < this.powerUps.length; i++) {
+      if (!this.powerUps[i].active) {
+        slot = this.powerUps[i];
+        break;
+      }
+    }
+    if (!slot) {
+      let oldest = this.powerUps[0];
+      for (let i = 1; i < this.powerUps.length; i++) {
+        if (this.powerUps[i].life < oldest.life) {
+          oldest = this.powerUps[i];
+        }
+      }
+      slot = oldest;
+    }
+    slot.active = true;
+    slot.kind = kind;
+    slot.x = x;
+    slot.z = z;
+    slot.life = slot.maxLife;
+    const mat = this.powerUpMats[kind];
+    slot.coreMesh.material = mat;
+    slot.ringMesh.material = mat;
+    slot.group.position.set(x, 0.78, z);
+    slot.group.visible = true;
+    return true;
+  }
+
+  public updatePowerUps(
+    dt: number,
+    elapsedTime: number,
+    playerX: number,
+    playerZ: number,
+    onPickup: (kind: PowerUpKind, x: number, z: number) => void
+  ): void {
+    const pickupRadiusSq = 1.35 * 1.35;
+    for (let i = 0; i < this.powerUps.length; i++) {
+      const p = this.powerUps[i];
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        p.group.visible = false;
+        continue;
+      }
+
+      const dx = playerX - p.x;
+      const dz = playerZ - p.z;
+      if (dx * dx + dz * dz <= pickupRadiusSq) {
+        const pickedKind = p.kind;
+        const px = p.x;
+        const pz = p.z;
+        p.active = false;
+        p.group.visible = false;
+        onPickup(pickedKind, px, pz);
+        continue;
+      }
+
+      p.group.position.y = 0.78 + Math.sin(elapsedTime * 3.4 + p.phase) * 0.14;
+      p.coreMesh.rotation.y += dt * 1.9;
+      p.group.visible = p.life > 4.5 || Math.sin(elapsedTime * 16) > 0;
+    }
+  }
+
   public resetAll(): void {
     _scale.set(0, 0, 0);
     _mat4.compose(_pos.set(0, -100, 0), _shadowQuat, _scale);
@@ -1596,6 +1713,10 @@ export class ObjectPools {
       this.lavaPools[i].active = false;
       this.lavaPools[i].mesh.visible = false;
     }
+    for (let i = 0; i < this.powerUps.length; i++) {
+      this.powerUps[i].active = false;
+      this.powerUps[i].group.visible = false;
+    }
     _scale.set(0, 0, 0);
     _mat4.compose(_pos.set(0, -100, 0), _quat.identity(), _scale);
     for (let i = 0; i < MAX_BALLISTIC_PROJECTILES; i++) {
@@ -1638,5 +1759,11 @@ export class ObjectPools {
     for (let i = 0; i < this.lavaPools.length; i++) {
       this.lavaPools[i].mat.dispose();
     }
+    this.powerUpCoreGeo.dispose();
+    this.powerUpRingGeo.dispose();
+    this.powerUpMats.max_ammo.dispose();
+    this.powerUpMats.double_points.dispose();
+    this.powerUpMats.insta_kill.dispose();
+    this.powerUpMats.carpenter.dispose();
   }
 }

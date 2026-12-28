@@ -12,6 +12,7 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type ControlMode = 'desktop' | 'touch';
 export type MysteryBoxPhase = 'idle' | 'spinning' | 'ready';
 export type MercenaryHudMode = 'inactive' | 'guard' | 'sniper' | 'repair';
+export type PowerUpKind = 'max_ammo' | 'double_points' | 'insta_kill' | 'carpenter';
 
 export interface MysteryBoxState {
   state: MysteryBoxPhase;
@@ -71,7 +72,7 @@ export interface HudSnapshot {
   interactCost: number | null;
   interactAffordable: boolean;
   waveBanner: string | null;
-  hitmarkerKind: 'none' | 'hit' | 'crit';
+  hitmarkerKind: 'none' | 'hit' | 'crit' | 'kill';
   muted: boolean;
   perfVisible: boolean;
   fps: number;
@@ -103,6 +104,18 @@ export interface HudSnapshot {
   gamepadName: string | null;
   gamepadDeadzone: number;
   showTouchControls: boolean;
+  isSprinting: boolean;
+  scoreboardVisible: boolean;
+  gamepadAdsMode: 'hold' | 'toggle';
+  gamepadCrouchMode: 'toggle' | 'hold';
+  gamepadAdsSensScale: number;
+  overdriveCharge: number;
+  overdriveActive: boolean;
+  overdriveTimeLeft: number;
+  doublePointsTimeLeft: number;
+  instaKillTimeLeft: number;
+  powerUpBanner: string | null;
+  streakBadge: string | null;
 }
 
 export interface GameState {
@@ -141,12 +154,21 @@ export interface GameState {
   hitstopTimer: number;
   cameraTrauma: number;
   hitmarkerTimer: number;
-  hitmarkerKind: 'none' | 'hit' | 'crit';
+  hitmarkerKind: 'none' | 'hit' | 'crit' | 'kill';
   damageFlash: number;
   muted: boolean;
   perfVisible: boolean;
   mercenaryHired: boolean;
   mercenaryKills: number;
+  scoreboardVisible: boolean;
+  overdriveCharge: number;
+  overdriveTimer: number;
+  doublePointsTimer: number;
+  instaKillTimer: number;
+  powerUpBannerText: string | null;
+  powerUpBannerTimer: number;
+  streakBadgeText: string | null;
+  streakBadgeTimer: number;
 }
 
 export function createInitialGameState(bestWave = 1, muted = false, perfVisible = false): GameState {
@@ -207,6 +229,15 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     perfVisible,
     mercenaryHired: false,
     mercenaryKills: 0,
+    scoreboardVisible: false,
+    overdriveCharge: 0,
+    overdriveTimer: 0,
+    doublePointsTimer: 0,
+    instaKillTimer: 0,
+    powerUpBannerText: null,
+    powerUpBannerTimer: 0,
+    streakBadgeText: null,
+    streakBadgeTimer: 0,
   };
 }
 
@@ -346,10 +377,13 @@ export function findMeleeCutlassTarget(
   return bestIdx;
 }
 
-export function awardDoubloons(state: GameState, amount: number): void {
-  if (amount <= 0) return;
-  state.doubloons += amount;
-  state.totalDoubloonsEarned += amount;
+export function awardDoubloons(state: GameState, amount: number): number {
+  if (amount <= 0) return 0;
+  const mult = state.doublePointsTimer > 0 ? 2 : 1;
+  const finalAmt = amount * mult;
+  state.doubloons += finalAmt;
+  state.totalDoubloonsEarned += finalAmt;
+  return finalAmt;
 }
 
 export function applyDamageToPlayer(state: GameState, amount: number): boolean {
@@ -986,7 +1020,11 @@ export function buildHudSnapshot(
   gamepadConnected = false,
   gamepadName: string | null = null,
   gamepadDeadzone = 0.12,
-  showTouchControls: boolean = controlMode === 'touch'
+  showTouchControls: boolean = controlMode === 'touch',
+  isSprinting = false,
+  gamepadAdsMode: 'hold' | 'toggle' = 'hold',
+  gamepadCrouchMode: 'toggle' | 'hold' = 'toggle',
+  gamepadAdsSensScale = 0.65
 ): HudSnapshot {
   const spec = WEAPONS[state.activeWeapon];
   const activeReloadDur = state.reloadDuration > 0 ? state.reloadDuration : spec.reloadTimeS;
@@ -1066,6 +1104,18 @@ export function buildHudSnapshot(
     gamepadName,
     gamepadDeadzone,
     showTouchControls,
+    isSprinting,
+    scoreboardVisible: state.scoreboardVisible,
+    gamepadAdsMode,
+    gamepadCrouchMode,
+    gamepadAdsSensScale,
+    overdriveCharge: Math.round(state.overdriveCharge),
+    overdriveActive: state.overdriveTimer > 0,
+    overdriveTimeLeft: Math.ceil(state.overdriveTimer),
+    doublePointsTimeLeft: Math.ceil(state.doublePointsTimer),
+    instaKillTimeLeft: Math.ceil(state.instaKillTimer),
+    powerUpBanner: state.powerUpBannerTimer > 0 ? state.powerUpBannerText : null,
+    streakBadge: state.streakBadgeTimer > 0 ? state.streakBadgeText : null,
   };
 }
 
@@ -1124,7 +1174,19 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.gamepadConnected === b.gamepadConnected &&
     a.gamepadName === b.gamepadName &&
     a.gamepadDeadzone === b.gamepadDeadzone &&
-    a.showTouchControls === b.showTouchControls
+    a.showTouchControls === b.showTouchControls &&
+    a.isSprinting === b.isSprinting &&
+    a.scoreboardVisible === b.scoreboardVisible &&
+    a.gamepadAdsMode === b.gamepadAdsMode &&
+    a.gamepadCrouchMode === b.gamepadCrouchMode &&
+    a.gamepadAdsSensScale === b.gamepadAdsSensScale &&
+    a.overdriveCharge === b.overdriveCharge &&
+    a.overdriveActive === b.overdriveActive &&
+    a.overdriveTimeLeft === b.overdriveTimeLeft &&
+    a.doublePointsTimeLeft === b.doublePointsTimeLeft &&
+    a.instaKillTimeLeft === b.instaKillTimeLeft &&
+    a.powerUpBanner === b.powerUpBanner &&
+    a.streakBadge === b.streakBadge
   );
 }
 

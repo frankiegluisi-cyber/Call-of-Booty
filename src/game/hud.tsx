@@ -28,6 +28,10 @@ interface HudProps {
   onSetSensitivity: (val: number) => void;
   onToggleGamepad: () => void;
   onSetGamepadDeadzone: (val: number) => void;
+  onSetGamepadAdsMode: (mode: 'hold' | 'toggle') => void;
+  onSetGamepadCrouchMode: (mode: 'toggle' | 'hold') => void;
+  onSetGamepadAdsSensScale: (val: number) => void;
+  onActivateOverdrive: () => void;
   onTouchMove: (moveX: number, moveY: number, sprint: boolean) => void;
   onTouchLook: (dx: number, dy: number) => void;
   onTouchFire: (held: boolean) => void;
@@ -43,6 +47,178 @@ interface HudProps {
   onThrowGrenade: () => void;
   onPlaceClaymore: () => void;
 }
+
+const GamepadSettingsBlock: React.FC<{
+  idPrefix: string;
+  hud: HudSnapshot;
+  onToggleGamepad: () => void;
+  onSetGamepadDeadzone: (val: number) => void;
+  onSetGamepadAdsMode: (mode: 'hold' | 'toggle') => void;
+  onSetGamepadCrouchMode: (mode: 'toggle' | 'hold') => void;
+  onSetGamepadAdsSensScale: (val: number) => void;
+}> = ({
+  idPrefix,
+  hud,
+  onToggleGamepad,
+  onSetGamepadDeadzone,
+  onSetGamepadAdsMode,
+  onSetGamepadCrouchMode,
+  onSetGamepadAdsSensScale,
+}) => (
+  <div className="pt-1 border-t border-[#223447] flex flex-col gap-1.5">
+    <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+      <div className="flex flex-col min-w-0">
+        <span>Controller (G8 / G8+)</span>
+        <span
+          data-testid="gamepad-status-label"
+          className={`text-[9px] font-semibold normal-case tracking-normal truncate ${
+            hud.gamepadConnected && hud.gamepadEnabled ? 'text-[#3ef0a0]' : 'text-[#8fa2b5]'
+          }`}
+        >
+          {!hud.gamepadEnabled
+            ? 'Disabled (touch/mouse active)'
+            : hud.gamepadConnected
+            ? hud.gamepadName || 'Controller Connected'
+            : 'No controller detected'}
+        </span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={hud.gamepadEnabled}
+        aria-label="Toggle Gamepad Controller Support"
+        data-testid="toggle-gamepad"
+        onClick={onToggleGamepad}
+        className={`shrink-0 px-2.5 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+          hud.gamepadEnabled
+            ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
+            : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+        }`}
+      >
+        {hud.gamepadEnabled ? 'On' : 'Off'}
+      </button>
+    </div>
+
+    {hud.gamepadEnabled && (
+      <>
+        <div>
+          <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
+            <label htmlFor={`${idPrefix}-gamepad-deadzone-slider`}>Stick Deadzone</label>
+            <span className="tabular-nums text-[#f4be42]">
+              {Math.round(hud.gamepadDeadzone * 100)}%
+            </span>
+          </div>
+          <input
+            id={`${idPrefix}-gamepad-deadzone-slider`}
+            data-testid="gamepad-deadzone-slider"
+            type="range"
+            min={0.04}
+            max={0.3}
+            step={0.01}
+            value={hud.gamepadDeadzone}
+            onChange={(e) => onSetGamepadDeadzone(parseFloat(e.target.value))}
+            className="w-full accent-[#3ef0a0] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
+            <label htmlFor={`${idPrefix}-gamepad-ads-sens-slider`}>ADS Sensitivity</label>
+            <span className="tabular-nums text-[#f4be42]">
+              {Math.round(hud.gamepadAdsSensScale * 100)}%
+            </span>
+          </div>
+          <input
+            id={`${idPrefix}-gamepad-ads-sens-slider`}
+            data-testid="gamepad-ads-sens-slider"
+            type="range"
+            min={0.25}
+            max={1.0}
+            step={0.05}
+            value={hud.gamepadAdsSensScale}
+            onChange={(e) => onSetGamepadAdsSensScale(parseFloat(e.target.value))}
+            className="w-full accent-[#d4a442] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+          <span>ADS Mode</span>
+          <div className="flex rounded overflow-hidden border border-[#d4a44266]">
+            <button
+              type="button"
+              data-testid="ads-mode-hold"
+              onClick={() => onSetGamepadAdsMode('hold')}
+              className={`px-2 py-0.5 text-[9px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                hud.gamepadAdsMode === 'hold'
+                  ? 'bg-[#d4a442] text-[#09121c]'
+                  : 'bg-[#0c1622] text-[#9fb1c4]'
+              }`}
+            >
+              Hold
+            </button>
+            <button
+              type="button"
+              data-testid="ads-mode-toggle"
+              onClick={() => onSetGamepadAdsMode('toggle')}
+              className={`px-2 py-0.5 text-[9px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                hud.gamepadAdsMode === 'toggle'
+                  ? 'bg-[#d4a442] text-[#09121c]'
+                  : 'bg-[#0c1622] text-[#9fb1c4]'
+              }`}
+            >
+              Toggle
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+          <span>Crouch Mode</span>
+          <div className="flex rounded overflow-hidden border border-[#d4a44266]">
+            <button
+              type="button"
+              data-testid="crouch-mode-toggle"
+              onClick={() => onSetGamepadCrouchMode('toggle')}
+              className={`px-2 py-0.5 text-[9px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                hud.gamepadCrouchMode === 'toggle'
+                  ? 'bg-[#d4a442] text-[#09121c]'
+                  : 'bg-[#0c1622] text-[#9fb1c4]'
+              }`}
+            >
+              Toggle
+            </button>
+            <button
+              type="button"
+              data-testid="crouch-mode-hold"
+              onClick={() => onSetGamepadCrouchMode('hold')}
+              className={`px-2 py-0.5 text-[9px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                hud.gamepadCrouchMode === 'hold'
+                  ? 'bg-[#d4a442] text-[#09121c]'
+                  : 'bg-[#0c1622] text-[#9fb1c4]'
+              }`}
+            >
+              Hold
+            </button>
+          </div>
+        </div>
+
+        <div
+          data-testid="gamepad-mapping-legend"
+          className="mt-0.5 p-1.5 rounded bg-[#09121c] border border-[#223447] text-[9px] leading-tight text-[#9fb1c4] grid grid-cols-2 gap-x-2 gap-y-0.5"
+        >
+          <span><b className="text-[#f4ead2]">LS/L3</b> Move·Sprint</span>
+          <span><b className="text-[#f4ead2]">RS/R3</b> Aim·Melee</span>
+          <span><b className="text-[#f4ead2]">LT/RT</b> ADS·Fire</span>
+          <span><b className="text-[#f4ead2]">LB/RB</b> Tactical·Frag</span>
+          <span className="col-span-2 text-[#f4be42]"><b>LB + RB</b> Kraken Overdrive</span>
+          <span><b className="text-[#f4ead2]">A/B</b> Jump·Crouch</span>
+          <span><b className="text-[#f4ead2]">X/Y</b> Reload·Swap</span>
+          <span><b className="text-[#f4ead2]">D-Pad</b> ↑Wall ↓Mute ←Prev →Mine</span>
+          <span><b className="text-[#f4ead2]">View/Menu</b> Stats·Pause</span>
+        </div>
+      </>
+    )}
+  </div>
+);
 
 const FullscreenIcon: React.FC<{ active: boolean; className?: string }> = ({
   active,
@@ -78,6 +254,10 @@ export const GameHud: React.FC<HudProps> = ({
   onSetSensitivity,
   onToggleGamepad,
   onSetGamepadDeadzone,
+  onSetGamepadAdsMode,
+  onSetGamepadCrouchMode,
+  onSetGamepadAdsSensScale,
+  onActivateOverdrive,
   onTouchMove,
   onTouchLook,
   onTouchFire,
@@ -209,6 +389,14 @@ export const GameHud: React.FC<HudProps> = ({
   return (
     <div className="fixed inset-0 pointer-events-none select-none font-sans text-[#f4ead2] safe-area-hud">
       {/* Imperative zero-churn peripheral red damage & low-HP vignette */}
+      <div
+        id="overdrive-vignette"
+        className="overdrive-vignette"
+        aria-hidden="true"
+        style={{
+          opacity: hud.phase === 'playing' && !showPortraitGuard && hud.overdriveActive ? 1 : 0,
+        }}
+      />
       <div
         id="damage-vignette"
         className="damage-vignette"
@@ -349,10 +537,10 @@ export const GameHud: React.FC<HudProps> = ({
 
           <div className="text-[10px] md:text-sm tracking-wide text-[#c8d4e0] font-medium drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
             {hud.gamepadEnabled && hud.gamepadConnected
-              ? 'Controller Active · LS Move (L3 Sprint) · RS Aim (R3 Melee) · RT Fire · LT ADS · A Jump · B Crouch · X Reload/Interact · Y Swap · RB Frag · LB Utility · Menu Pause'
+              ? 'Controller Active · LS Move (L3 Sprint) · RS Aim (R3 Melee) · RT Fire · LT ADS · LB+RB Overdrive · A Jump · B Crouch · X Reload/Use · Y Swap · View Stats · Menu Pause'
               : isTouch
               ? 'Left Stick Move (80%+ Sprint) · Tap Anywhere Shoot · Hold/Double-Tap Auto-Fire · Drag to Aim'
-              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · G Frag · X Claymore · V Melee · E Barricade · R Reload · F Interact · Esc Pause'}
+              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · G Frag · X Claymore · V Melee · U Overdrive · Tab Stats · Esc Pause'}
           </div>
 
           {titleSettingsOpen && (
@@ -422,64 +610,15 @@ export const GameHud: React.FC<HudProps> = ({
                     />
                   </div>
 
-                  <div className="pt-1 border-t border-[#223447] flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
-                      <div className="flex flex-col min-w-0">
-                        <span>Controller (G8 / G8+)</span>
-                        <span
-                          data-testid="gamepad-status-label"
-                          className={`text-[9px] font-semibold normal-case tracking-normal truncate ${
-                            hud.gamepadConnected && hud.gamepadEnabled
-                              ? 'text-[#3ef0a0]'
-                              : 'text-[#8fa2b5]'
-                          }`}
-                        >
-                          {!hud.gamepadEnabled
-                            ? 'Disabled (touch/mouse active)'
-                            : hud.gamepadConnected
-                            ? hud.gamepadName || 'Controller Connected'
-                            : 'No controller detected'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={hud.gamepadEnabled}
-                        aria-label="Toggle Gamepad Controller Support"
-                        data-testid="toggle-gamepad"
-                        onClick={onToggleGamepad}
-                        className={`shrink-0 px-2.5 py-1 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
-                          hud.gamepadEnabled
-                            ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
-                            : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
-                        }`}
-                      >
-                        {hud.gamepadEnabled ? 'On' : 'Off'}
-                      </button>
-                    </div>
-
-                    {hud.gamepadEnabled && (
-                      <div>
-                        <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
-                          <label htmlFor="title-gamepad-deadzone-slider">Stick Deadzone</label>
-                          <span className="tabular-nums text-[#f4be42]">
-                            {Math.round(hud.gamepadDeadzone * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          id="title-gamepad-deadzone-slider"
-                          data-testid="gamepad-deadzone-slider"
-                          type="range"
-                          min={0.04}
-                          max={0.3}
-                          step={0.01}
-                          value={hud.gamepadDeadzone}
-                          onChange={(e) => onSetGamepadDeadzone(parseFloat(e.target.value))}
-                          className="w-full accent-[#3ef0a0] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <GamepadSettingsBlock
+                    idPrefix="title"
+                    hud={hud}
+                    onToggleGamepad={onToggleGamepad}
+                    onSetGamepadDeadzone={onSetGamepadDeadzone}
+                    onSetGamepadAdsMode={onSetGamepadAdsMode}
+                    onSetGamepadCrouchMode={onSetGamepadCrouchMode}
+                    onSetGamepadAdsSensScale={onSetGamepadAdsSensScale}
+                  />
 
                   <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
                     <span>Sniper Auto-Unscope</span>
@@ -1084,6 +1223,24 @@ export const GameHud: React.FC<HudProps> = ({
                     SWAP
                   </button>
                 )}
+
+                {(hud.overdriveCharge >= 100 || hud.overdriveActive) && (
+                  <button
+                    type="button"
+                    data-testid="touch-overdrive"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onActivateOverdrive();
+                    }}
+                    className={`pointer-events-auto px-1.5 py-0.5 text-[9px] font-black uppercase rounded-full border ${
+                      hud.overdriveActive
+                        ? 'bg-[#f4be4244] border-[#f4be42] text-[#ffe169]'
+                        : 'bg-[#d4a442] border-[#f7dc94] text-[#09121c] animate-pulse'
+                    }`}
+                  >
+                    {hud.overdriveActive ? `OVR ${hud.overdriveTimeLeft}s` : 'OVR'}
+                  </button>
+                )}
               </div>
 
               {hud.isReloading && (
@@ -1097,7 +1254,7 @@ export const GameHud: React.FC<HudProps> = ({
             </div>
           ) : (
             <>
-              {/* Desktop Bottom-Left: Health Bar, Stamina & Doubloons */}
+              {/* Desktop Bottom-Left: Health Bar, Stamina, Overdrive & Doubloons */}
               <div className="fixed bottom-5 left-5 w-64 bg-[#09121cd9] border border-[#d4a44244] p-3.5 rounded shadow-[0_6px_20px_rgba(0,0,0,0.7)]">
                 <div className="flex items-center justify-between mb-2.5">
                   <div className="flex items-center gap-2">
@@ -1139,12 +1296,44 @@ export const GameHud: React.FC<HudProps> = ({
                 </div>
 
                 <div>
+                  <div className="flex justify-between text-[9px] font-bold uppercase tracking-wider mb-0.5">
+                    <span className={hud.isSprinting ? 'text-[#3ef0a0]' : stamPct < 15 ? 'text-[#e07a68]' : 'text-[#8fa2b5]'}>
+                      {hud.isSprinting ? 'SPRINT' : stamPct < 15 ? 'LOW STAMINA' : 'STAMINA'}
+                    </span>
+                    <span className="tabular-nums text-[#9fb1c4]">{Math.round(stamPct)}%</span>
+                  </div>
                   <div className="h-1.5 w-full bg-[#18222e] rounded-sm overflow-hidden">
                     <div
-                      className="h-full bg-[#d4a442] transition-[width] duration-75"
-                      style={{ width: `${stamPct}%` }}
+                      className="h-full transition-[width] duration-75"
+                      style={{
+                        width: `${stamPct}%`,
+                        backgroundColor: hud.isSprinting ? '#3ef0a0' : stamPct < 15 ? '#e07a68' : '#d4a442',
+                      }}
                     />
                   </div>
+                </div>
+
+                <div className="mt-2 pt-1.5 border-t border-[#1e2d3d] flex items-center justify-between gap-2">
+                  <span className="text-[9px] font-black uppercase tracking-wider text-[#f4be42]">
+                    {hud.overdriveActive
+                      ? `OVERDRIVE ${hud.overdriveTimeLeft}s`
+                      : hud.overdriveCharge >= 100
+                      ? 'OVERDRIVE READY [LB+RB]'
+                      : 'KRAKEN OVERDRIVE'}
+                  </span>
+                  <span className="text-[10px] font-black tabular-nums text-[#f4ead2]">
+                    {hud.overdriveActive ? 'ACTIVE' : `${hud.overdriveCharge}%`}
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 w-full bg-[#18222e] rounded-sm overflow-hidden">
+                  <div
+                    className={`h-full transition-[width] duration-100 ${
+                      hud.overdriveActive || hud.overdriveCharge >= 100 ? 'bg-[#ffe169]' : 'bg-[#d4a442]'
+                    }`}
+                    style={{
+                      width: `${hud.overdriveActive ? Math.min(100, (hud.overdriveTimeLeft / 8) * 100) : hud.overdriveCharge}%`,
+                    }}
+                  />
                 </div>
               </div>
 
@@ -1228,6 +1417,80 @@ export const GameHud: React.FC<HudProps> = ({
               </div>
             </>
           )}
+
+          {/* Active Power-Up Timers & Streak/Power-Up Callouts */}
+          {(hud.doublePointsTimeLeft > 0 || hud.instaKillTimeLeft > 0) && (
+            <div className="fixed top-14 right-5 z-10 flex flex-col items-end gap-1">
+              {hud.doublePointsTimeLeft > 0 && (
+                <div className="px-2.5 py-0.5 rounded bg-[#0c261ee6] border border-[#3ef0a0] text-[10px] font-black uppercase tracking-wider text-[#3ef0a0] tabular-nums">
+                  2X DOUBLOONS · {hud.doublePointsTimeLeft}s
+                </div>
+              )}
+              {hud.instaKillTimeLeft > 0 && (
+                <div className="px-2.5 py-0.5 rounded bg-[#2a1014e6] border border-[#ff4d4d] text-[10px] font-black uppercase tracking-wider text-[#ff7373] tabular-nums">
+                  INSTA-KILL · {hud.instaKillTimeLeft}s
+                </div>
+              )}
+            </div>
+          )}
+
+          {(hud.powerUpBanner || hud.streakBadge) && (
+            <div className="fixed top-28 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 pointer-events-none">
+              {hud.powerUpBanner && (
+                <div className="px-3.5 py-1 rounded bg-[#09121ce6] border border-[#f4be42] text-xs font-black uppercase tracking-[0.18em] text-[#ffe169] shadow">
+                  {hud.powerUpBanner}
+                </div>
+              )}
+              {hud.streakBadge && (
+                <div className="px-3 py-0.5 rounded bg-[#14202ee6] border border-[#7cf8ff] text-[11px] font-black uppercase tracking-[0.16em] text-[#7cf8ff] shadow">
+                  {hud.streakBadge}
+                </div>
+              )}
+            </div>
+          )}
+
+          {hud.scoreboardVisible && (
+            <div
+              data-testid="scoreboard-overlay"
+              className="fixed inset-0 z-30 flex items-center justify-center pointer-events-none"
+            >
+              <div className="w-full max-w-sm bg-[#09121ceb] border-2 border-[#d4a442] rounded-md p-4 shadow-[0_12px_36px_rgba(0,0,0,0.85)]">
+                <div className="flex items-center justify-between border-b border-[#223447] pb-2 mb-3">
+                  <span className="text-xs font-black uppercase tracking-[0.2em] text-[#d4a442]">
+                    Courtyard Stats
+                  </span>
+                  <span className="text-[10px] font-bold uppercase text-[#3ef0a0]">
+                    Wave {hud.wave} · {hud.rombiesRemaining} Left
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-left">
+                  <div className="bg-[#122030] border border-[#27384d] p-2 rounded">
+                    <div className="text-[9px] uppercase text-[#9fb1c4]">Kills</div>
+                    <div className="text-lg font-black tabular-nums text-[#f4ead2]">{hud.kills}</div>
+                  </div>
+                  <div className="bg-[#122030] border border-[#27384d] p-2 rounded">
+                    <div className="text-[9px] uppercase text-[#9fb1c4]">Headshots</div>
+                    <div className="text-lg font-black tabular-nums text-[#f4be42]">
+                      {hud.headshots}{' '}
+                      <span className="text-[10px] text-[#9fb1c4]">
+                        ({hud.kills > 0 ? Math.round((hud.headshots / hud.kills) * 100) : 0}%)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="bg-[#122030] border border-[#27384d] p-2 rounded">
+                    <div className="text-[9px] uppercase text-[#9fb1c4]">Total Doubloons</div>
+                    <div className="text-lg font-black tabular-nums text-[#3ef0a0]">
+                      {hud.totalDoubloonsEarned}
+                    </div>
+                  </div>
+                  <div className="bg-[#122030] border border-[#27384d] p-2 rounded">
+                    <div className="text-[9px] uppercase text-[#9fb1c4]">Best Wave</div>
+                    <div className="text-lg font-black tabular-nums text-[#7cf8ff]">{hud.bestWave}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -1296,64 +1559,15 @@ export const GameHud: React.FC<HudProps> = ({
                   />
                 </div>
 
-                <div className="pt-1 border-t border-[#223447] flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
-                    <div className="flex flex-col min-w-0">
-                      <span>Controller (G8 / G8+)</span>
-                      <span
-                        data-testid="gamepad-status-label"
-                        className={`text-[9px] font-semibold normal-case tracking-normal truncate ${
-                          hud.gamepadConnected && hud.gamepadEnabled
-                            ? 'text-[#3ef0a0]'
-                            : 'text-[#8fa2b5]'
-                        }`}
-                      >
-                        {!hud.gamepadEnabled
-                          ? 'Disabled (touch/mouse active)'
-                          : hud.gamepadConnected
-                          ? hud.gamepadName || 'Controller Connected'
-                          : 'No controller detected'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={hud.gamepadEnabled}
-                      aria-label="Toggle Gamepad Controller Support"
-                      data-testid="toggle-gamepad"
-                      onClick={onToggleGamepad}
-                      className={`shrink-0 px-2.5 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
-                        hud.gamepadEnabled
-                          ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
-                          : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
-                      }`}
-                    >
-                      {hud.gamepadEnabled ? 'On' : 'Off'}
-                    </button>
-                  </div>
-
-                  {hud.gamepadEnabled && (
-                    <div>
-                      <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
-                        <label htmlFor="gamepad-deadzone-slider">Stick Deadzone</label>
-                        <span className="tabular-nums text-[#f4be42]">
-                          {Math.round(hud.gamepadDeadzone * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        id="gamepad-deadzone-slider"
-                        data-testid="gamepad-deadzone-slider"
-                        type="range"
-                        min={0.04}
-                        max={0.3}
-                        step={0.01}
-                        value={hud.gamepadDeadzone}
-                        onChange={(e) => onSetGamepadDeadzone(parseFloat(e.target.value))}
-                        className="w-full accent-[#3ef0a0] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
-                      />
-                    </div>
-                  )}
-                </div>
+                <GamepadSettingsBlock
+                  idPrefix="pause"
+                  hud={hud}
+                  onToggleGamepad={onToggleGamepad}
+                  onSetGamepadDeadzone={onSetGamepadDeadzone}
+                  onSetGamepadAdsMode={onSetGamepadAdsMode}
+                  onSetGamepadCrouchMode={onSetGamepadCrouchMode}
+                  onSetGamepadAdsSensScale={onSetGamepadAdsSensScale}
+                />
 
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
                   <span>Sniper Auto-Unscope</span>
@@ -1592,6 +1806,21 @@ export const GameHud: React.FC<HudProps> = ({
         ))}
       </div>
 
+      {/* Imperative Last-Rombie Compass Pill (top-center, shown only when 1 Rombie remains at end of wave) */}
+      <div
+        id="last-rombie-compass"
+        className="last-rombie-compass"
+        aria-hidden="true"
+        style={{ display: hud.phase === 'playing' && !showPortraitGuard ? 'flex' : 'none' }}
+      >
+        <svg id="last-rombie-arrow" viewBox="0 0 24 24" className="last-rombie-arrow" fill="currentColor">
+          <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+        </svg>
+        <span id="last-rombie-dist" className="text-[10px] font-black uppercase tracking-wider text-[#f4ead2] tabular-nums">
+          LAST ROMBIE
+        </span>
+      </div>
+
       {/* Dynamic Crosshair & Hitmarker HUD (always mounted for zero-churn 60 FPS transforms) */}
       <div
         id="reticle-root"
@@ -1605,6 +1834,7 @@ export const GameHud: React.FC<HudProps> = ({
         <div id="reticle-right" className="reticle-bar reticle-h" />
         <div id="reticle-pip" className="reticle-pip" />
         <div id="hitmarker" className="hitmarker">
+          <span className="hm-kill-ring" />
           <span className="hm-leg hm-tl" />
           <span className="hm-leg hm-tr" />
           <span className="hm-leg hm-bl" />

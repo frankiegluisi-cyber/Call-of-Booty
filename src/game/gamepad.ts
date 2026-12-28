@@ -2,10 +2,27 @@ import type { ControlMode } from './state';
 
 export const GAMEPAD_ENABLED_STORAGE_KEY = 'gamepadEnabled';
 export const GAMEPAD_DEADZONE_STORAGE_KEY = 'gamepadDeadzone';
+export const GAMEPAD_LEFT_DEADZONE_STORAGE_KEY = 'gamepadLeftDeadzone';
+export const GAMEPAD_RIGHT_DEADZONE_STORAGE_KEY = 'gamepadRightDeadzone';
+export const GAMEPAD_ADS_MODE_STORAGE_KEY = 'gamepadAdsMode';
+export const GAMEPAD_CROUCH_MODE_STORAGE_KEY = 'gamepadCrouchMode';
+export const GAMEPAD_ADS_SENS_SCALE_STORAGE_KEY = 'gamepadAdsSensScale';
 
 export const DEFAULT_GAMEPAD_DEADZONE = 0.12;
 export const MIN_GAMEPAD_DEADZONE = 0.04;
 export const MAX_GAMEPAD_DEADZONE = 0.3;
+
+export type AdsMode = 'hold' | 'toggle';
+export type CrouchMode = 'toggle' | 'hold';
+
+export const DEFAULT_ADS_MODE: AdsMode = 'hold';
+export const DEFAULT_CROUCH_MODE: CrouchMode = 'toggle';
+export const DEFAULT_GAMEPAD_ADS_SENS_SCALE = 0.65;
+export const MIN_GAMEPAD_ADS_SENS_SCALE = 0.25;
+export const MAX_GAMEPAD_ADS_SENS_SCALE = 1.0;
+
+export const BUMPER_CHORD_WINDOW_MS = 100;
+export const HID_TRIGGER_AXIS_REST_EPSILON = 0.08;
 
 export const TRIGGER_PRESS_THRESHOLD = 0.35;
 export const TRIGGER_RELEASE_THRESHOLD = 0.2;
@@ -66,6 +83,7 @@ export interface GamepadActionState {
   swap: ButtonEdgeState;
   grenade: ButtonEdgeState;
   tactical: ButtonEdgeState;
+  ultimate: ButtonEdgeState;
   sprint: ButtonEdgeState;
   melee: ButtonEdgeState;
   pause: ButtonEdgeState;
@@ -149,6 +167,7 @@ export function createEmptyActionState(): GamepadActionState {
     swap: createButtonEdgeState(),
     grenade: createButtonEdgeState(),
     tactical: createButtonEdgeState(),
+    ultimate: createButtonEdgeState(),
     sprint: createButtonEdgeState(),
     melee: createButtonEdgeState(),
     pause: createButtonEdgeState(),
@@ -190,6 +209,7 @@ export function resetActionState(state: GamepadActionState): void {
   resetEdge(state.swap);
   resetEdge(state.grenade);
   resetEdge(state.tactical);
+  resetEdge(state.ultimate);
   resetEdge(state.sprint);
   resetEdge(state.melee);
   resetEdge(state.pause);
@@ -378,20 +398,122 @@ function readButtonPressed(gp: GamepadLike, idx: number): boolean {
   return Boolean(btn && (btn.pressed || btn.value >= 0.5));
 }
 
-function readTriggerValue(gp: GamepadLike, btnIdx: number, fallbackAxisIdx: number): number {
+export interface TriggerAxisCalibration {
+  seen: boolean;
+  baseline: number;
+  activated: boolean;
+}
+
+export function createTriggerAxisCalibration(): TriggerAxisCalibration {
+  return { seen: false, baseline: 0, activated: false };
+}
+
+export function resetTriggerAxisCalibration(cal: TriggerAxisCalibration): void {
+  cal.seen = false;
+  cal.baseline = 0;
+  cal.activated = false;
+}
+
+function clamp01(val: number): number {
+  return Math.max(0, Math.min(1, val));
+}
+
+export function readTriggerValue(
+  gp: GamepadLike,
+  btnIdx: number,
+  fallbackAxisIdx: number,
+  cal?: TriggerAxisCalibration
+): number {
   const btn = gp.buttons[btnIdx];
   if (btn) {
     const v = Number.isFinite(btn.value) ? btn.value : 0;
-    if (v > 0) return Math.max(0, Math.min(1, v));
+    if (v > 0) return clamp01(v);
     if (btn.pressed) return 1;
   }
   if (gp.mapping !== 'standard' && gp.axes.length > fallbackAxisIdx) {
     const rawAxis = gp.axes[fallbackAxisIdx];
-    if (Number.isFinite(rawAxis)) {
-      return Math.max(0, Math.min(1, (rawAxis + 1) * 0.5));
+    if (!Number.isFinite(rawAxis)) return 0;
+
+    if (cal) {
+      if (!cal.seen) {
+        cal.seen = true;
+        cal.baseline = rawAxis;
+        if (rawAxis <= -0.85) {
+          cal.activated = true;
+        } else {
+          cal.activated = false;
+          return 0;
+        }
+      }
+      if (!cal.activated) {
+        if (Math.abs(rawAxis - cal.baseline) > HID_TRIGGER_AXIS_REST_EPSILON) {
+          cal.activated = true;
+          if (rawAxis <= -0.85) cal.baseline = -1;
+        } else {
+          return 0;
+        }
+      }
+      if (rawAxis <= -0.85) {
+        cal.baseline = -1;
+      }
+      if (cal.baseline <= -0.5) {
+        return clamp01((rawAxis + 1) * 0.5);
+      }
+      return clamp01((rawAxis - cal.baseline) / Math.max(0.1, 1 - cal.baseline));
+    }
+
+    if (rawAxis < -0.5 || rawAxis > HID_TRIGGER_AXIS_REST_EPSILON) {
+      return clamp01((rawAxis + 1) * 0.5);
     }
   }
   return 0;
+}
+
+export function resolveGamepadAdsState(
+  adsMode: AdsMode,
+  adsEdge: ButtonEdgeState,
+  wasToggleActive: boolean
+): { active: boolean; nextToggleActive: boolean } {
+  if (adsMode === 'toggle') {
+    const next = adsEdge.pressed ? !wasToggleActive : wasToggleActive;
+    return { active: next, nextToggleActive: next };
+  }
+  return { active: adsEdge.held, nextToggleActive: false };
+}
+
+export function stepGamepadSprintLatch(
+  wasLatched: boolean,
+  sprintPressed: boolean,
+  moveX: number,
+  moveY: number,
+  canContinueSprint: boolean
+): boolean {
+  const isMovingForward = moveY > 0.1 && Math.hypot(moveX, moveY) > 0.2;
+  if (!canContinueSprint || !isMovingForward) return false;
+  if (sprintPressed) return !wasLatched;
+  return wasLatched;
+}
+
+export function shouldIgnoreAccidentalTouch(
+  lastInputSource: InputSource,
+  gamepadEnabled: boolean,
+  gamepadConnected: boolean,
+  gp: GamepadActionState,
+  msSinceGamepadMotion: number
+): boolean {
+  if (lastInputSource !== 'gamepad' || !gamepadEnabled || !gamepadConnected) {
+    return false;
+  }
+  const hasActiveStickOrTrigger =
+    gp.moveX !== 0 ||
+    gp.moveY !== 0 ||
+    gp.aimX !== 0 ||
+    gp.aimY !== 0 ||
+    gp.ads.held ||
+    gp.fire.held ||
+    gp.adsValue > 0.1 ||
+    gp.fireValue > 0.1;
+  return hasActiveStickOrTrigger || msSinceGamepadMotion < 350;
 }
 
 function setEdge(out: ButtonEdgeState, curr: boolean, prev: boolean): void {
@@ -418,13 +540,20 @@ export function saveGamepadEnabledSetting(enabled: boolean): void {
   }
 }
 
+function clampDeadzone(deadzone: number): number {
+  return Math.max(
+    MIN_GAMEPAD_DEADZONE,
+    Math.min(MAX_GAMEPAD_DEADZONE, Math.round(deadzone * 100) / 100)
+  );
+}
+
 export function loadGamepadDeadzoneSetting(): number {
   try {
     const raw = localStorage.getItem(GAMEPAD_DEADZONE_STORAGE_KEY);
     if (raw === null) return DEFAULT_GAMEPAD_DEADZONE;
     const parsed = parseFloat(raw);
     if (!Number.isFinite(parsed)) return DEFAULT_GAMEPAD_DEADZONE;
-    return Math.max(MIN_GAMEPAD_DEADZONE, Math.min(MAX_GAMEPAD_DEADZONE, Math.round(parsed * 100) / 100));
+    return clampDeadzone(parsed);
   } catch {
     return DEFAULT_GAMEPAD_DEADZONE;
   }
@@ -432,11 +561,108 @@ export function loadGamepadDeadzoneSetting(): number {
 
 export function saveGamepadDeadzoneSetting(deadzone: number): void {
   try {
-    const clamped = Math.max(
-      MIN_GAMEPAD_DEADZONE,
-      Math.min(MAX_GAMEPAD_DEADZONE, Math.round(deadzone * 100) / 100)
+    localStorage.setItem(GAMEPAD_DEADZONE_STORAGE_KEY, clampDeadzone(deadzone).toFixed(2));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadGamepadLeftDeadzoneSetting(): number {
+  try {
+    const raw = localStorage.getItem(GAMEPAD_LEFT_DEADZONE_STORAGE_KEY);
+    if (raw === null) return loadGamepadDeadzoneSetting();
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed)) return loadGamepadDeadzoneSetting();
+    return clampDeadzone(parsed);
+  } catch {
+    return loadGamepadDeadzoneSetting();
+  }
+}
+
+export function saveGamepadLeftDeadzoneSetting(deadzone: number): void {
+  try {
+    localStorage.setItem(GAMEPAD_LEFT_DEADZONE_STORAGE_KEY, clampDeadzone(deadzone).toFixed(2));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadGamepadRightDeadzoneSetting(): number {
+  try {
+    const raw = localStorage.getItem(GAMEPAD_RIGHT_DEADZONE_STORAGE_KEY);
+    if (raw === null) return loadGamepadDeadzoneSetting();
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed)) return loadGamepadDeadzoneSetting();
+    return clampDeadzone(parsed);
+  } catch {
+    return loadGamepadDeadzoneSetting();
+  }
+}
+
+export function saveGamepadRightDeadzoneSetting(deadzone: number): void {
+  try {
+    localStorage.setItem(GAMEPAD_RIGHT_DEADZONE_STORAGE_KEY, clampDeadzone(deadzone).toFixed(2));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadGamepadAdsModeSetting(): AdsMode {
+  try {
+    const raw = localStorage.getItem(GAMEPAD_ADS_MODE_STORAGE_KEY);
+    return raw === 'toggle' ? 'toggle' : DEFAULT_ADS_MODE;
+  } catch {
+    return DEFAULT_ADS_MODE;
+  }
+}
+
+export function saveGamepadAdsModeSetting(mode: AdsMode): void {
+  try {
+    localStorage.setItem(GAMEPAD_ADS_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadGamepadCrouchModeSetting(): CrouchMode {
+  try {
+    const raw = localStorage.getItem(GAMEPAD_CROUCH_MODE_STORAGE_KEY);
+    return raw === 'hold' ? 'hold' : DEFAULT_CROUCH_MODE;
+  } catch {
+    return DEFAULT_CROUCH_MODE;
+  }
+}
+
+export function saveGamepadCrouchModeSetting(mode: CrouchMode): void {
+  try {
+    localStorage.setItem(GAMEPAD_CROUCH_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadGamepadAdsSensScaleSetting(): number {
+  try {
+    const raw = localStorage.getItem(GAMEPAD_ADS_SENS_SCALE_STORAGE_KEY);
+    if (raw === null) return DEFAULT_GAMEPAD_ADS_SENS_SCALE;
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_GAMEPAD_ADS_SENS_SCALE;
+    return Math.max(
+      MIN_GAMEPAD_ADS_SENS_SCALE,
+      Math.min(MAX_GAMEPAD_ADS_SENS_SCALE, Math.round(parsed * 100) / 100)
     );
-    localStorage.setItem(GAMEPAD_DEADZONE_STORAGE_KEY, clamped.toFixed(2));
+  } catch {
+    return DEFAULT_GAMEPAD_ADS_SENS_SCALE;
+  }
+}
+
+export function saveGamepadAdsSensScaleSetting(scale: number): void {
+  try {
+    const clamped = Math.max(
+      MIN_GAMEPAD_ADS_SENS_SCALE,
+      Math.min(MAX_GAMEPAD_ADS_SENS_SCALE, Math.round(scale * 100) / 100)
+    );
+    localStorage.setItem(GAMEPAD_ADS_SENS_SCALE_STORAGE_KEY, clamped.toFixed(2));
   } catch {
     // Ignore storage errors
   }
@@ -445,6 +671,9 @@ export function saveGamepadDeadzoneSetting(deadzone: number): void {
 export interface GamepadAdapterOptions {
   enabled?: boolean;
   deadzone?: number;
+  leftDeadzone?: number;
+  rightDeadzone?: number;
+  chordWindowMs?: number;
   getGamepads?: () => readonly (GamepadLike | null | undefined)[];
   isDocumentHidden?: () => boolean;
   onConnectionChange?: (connected: boolean, padName: string | null) => void;
@@ -457,6 +686,9 @@ export interface GamepadAdapterOptions {
 export class GamepadAdapter {
   private enabled: boolean;
   private deadzone: number;
+  private leftDeadzone: number;
+  private rightDeadzone: number;
+  private readonly chordWindowMs: number;
   private connected = false;
   private activePadIndex: number | null = null;
   private activePadName: string | null = null;
@@ -465,6 +697,18 @@ export class GamepadAdapter {
   // Fixed-size button buffers (indices 0..15) for zero-GC edge detection
   private readonly prevButtons: boolean[] = new Array(16).fill(false);
   private readonly currButtons: boolean[] = new Array(16).fill(false);
+
+  // HID trigger axis rest calibration (prevents static 0 axis from locking LT/RT at 0.5)
+  private readonly ltAxisCal: TriggerAxisCalibration = createTriggerAxisCalibration();
+  private readonly rtAxisCal: TriggerAxisCalibration = createTriggerAxisCalibration();
+
+  // LB + RB chord buffer state (100ms window for Kraken Overdrive Ultimate)
+  private chordPending: 'none' | 'lb' | 'rb' = 'none';
+  private chordTimerMs = 0;
+  private chordConsumed = false;
+  private prevUltimateHeld = false;
+  private prevTacticalActive = false;
+  private prevGrenadeActive = false;
 
   // Reusable scratch vectors & output state
   private readonly leftStickScratch: StickVector = { x: 0, y: 0 };
@@ -484,10 +728,14 @@ export class GamepadAdapter {
 
   constructor(options: GamepadAdapterOptions = {}) {
     this.enabled = options.enabled ?? true;
-    this.deadzone = Math.max(
-      MIN_GAMEPAD_DEADZONE,
-      Math.min(MAX_GAMEPAD_DEADZONE, options.deadzone ?? DEFAULT_GAMEPAD_DEADZONE)
-    );
+    const baseDz = clampDeadzone(options.deadzone ?? DEFAULT_GAMEPAD_DEADZONE);
+    this.deadzone = baseDz;
+    this.leftDeadzone = clampDeadzone(options.leftDeadzone ?? baseDz);
+    this.rightDeadzone = clampDeadzone(options.rightDeadzone ?? baseDz);
+    this.chordWindowMs =
+      options.chordWindowMs !== undefined && Number.isFinite(options.chordWindowMs)
+        ? Math.max(0, options.chordWindowMs)
+        : BUMPER_CHORD_WINDOW_MS;
     this.getGamepadsFn =
       options.getGamepads ??
       (() => {
@@ -565,6 +813,14 @@ export class GamepadAdapter {
     return this.deadzone;
   }
 
+  public getLeftDeadzone(): number {
+    return this.leftDeadzone;
+  }
+
+  public getRightDeadzone(): number {
+    return this.rightDeadzone;
+  }
+
   public getControllerName(): string | null {
     return this.activePadName;
   }
@@ -586,10 +842,20 @@ export class GamepadAdapter {
 
   public setDeadzone(deadzone: number): void {
     if (!Number.isFinite(deadzone)) return;
-    this.deadzone = Math.max(
-      MIN_GAMEPAD_DEADZONE,
-      Math.min(MAX_GAMEPAD_DEADZONE, Math.round(deadzone * 100) / 100)
-    );
+    const clamped = clampDeadzone(deadzone);
+    this.deadzone = clamped;
+    this.leftDeadzone = clamped;
+    this.rightDeadzone = clamped;
+  }
+
+  public setLeftDeadzone(deadzone: number): void {
+    if (!Number.isFinite(deadzone)) return;
+    this.leftDeadzone = clampDeadzone(deadzone);
+  }
+
+  public setRightDeadzone(deadzone: number): void {
+    if (!Number.isFinite(deadzone)) return;
+    this.rightDeadzone = clampDeadzone(deadzone);
   }
 
   public handleConnected(gp?: GamepadLike | null): void {
@@ -688,6 +954,14 @@ export class GamepadAdapter {
       this.prevButtons[i] = false;
       this.currButtons[i] = false;
     }
+    resetTriggerAxisCalibration(this.ltAxisCal);
+    resetTriggerAxisCalibration(this.rtAxisCal);
+    this.chordPending = 'none';
+    this.chordTimerMs = 0;
+    this.chordConsumed = false;
+    this.prevUltimateHeld = false;
+    this.prevTacticalActive = false;
+    this.prevGrenadeActive = false;
     resetMenuRepeatTracker(this.repeatTracker);
     resetActionState(this.state);
   }
@@ -722,6 +996,10 @@ export class GamepadAdapter {
       return this.state;
     }
 
+    if (this.activePadIndex !== gp.index) {
+      resetTriggerAxisCalibration(this.ltAxisCal);
+      resetTriggerAxisCalibration(this.rtAxisCal);
+    }
     this.activePadIndex = gp.index;
     const nextName = gp.id || 'Standard Gamepad';
     if (nextName !== this.activePadName) {
@@ -729,14 +1007,14 @@ export class GamepadAdapter {
       this.onConnectionChange?.(true, this.activePadName);
     }
 
-    // 1. Thumbsticks with radial deadzone + smooth 0..1 rescaling
+    // 1. Thumbsticks with separate radial deadzones + smooth 0..1 rescaling
     const rawLX = gp.axes[0] ?? 0;
     const rawLY = gp.axes[1] ?? 0;
     const rawRX = gp.axes[2] ?? 0;
     const rawRY = gp.axes[3] ?? 0;
 
-    applyRadialDeadzone(rawLX, rawLY, this.deadzone, this.leftStickScratch);
-    applyRadialDeadzone(rawRX, rawRY, this.deadzone, this.rightStickScratch);
+    applyRadialDeadzone(rawLX, rawLY, this.leftDeadzone, this.leftStickScratch);
+    applyRadialDeadzone(rawRX, rawRY, this.rightDeadzone, this.rightStickScratch);
 
     // Invert left stick Y so pushing stick up (-1 raw) yields moveY = +1 (forward)
     this.state.moveX = this.leftStickScratch.x;
@@ -744,9 +1022,9 @@ export class GamepadAdapter {
     this.state.aimX = this.rightStickScratch.x;
     this.state.aimY = this.rightStickScratch.y;
 
-    // 2. Triggers with analog 0..1 values + hysteresis (>= 0.35 press, <= 0.20 release)
-    const adsVal = readTriggerValue(gp, GAMEPAD_BUTTON.LT_L2, 4);
-    const fireVal = readTriggerValue(gp, GAMEPAD_BUTTON.RT_R2, 5);
+    // 2. Triggers with analog 0..1 values + rest-calibrated fallback + hysteresis (>= 0.35 press, <= 0.20 release)
+    const adsVal = readTriggerValue(gp, GAMEPAD_BUTTON.LT_L2, 4, this.ltAxisCal);
+    const fireVal = readTriggerValue(gp, GAMEPAD_BUTTON.RT_R2, 5, this.rtAxisCal);
     this.state.adsValue = adsVal;
     this.state.fireValue = fireVal;
 
@@ -802,8 +1080,75 @@ export class GamepadAdapter {
     setEdge(this.state.interact, this.currButtons[GAMEPAD_BUTTON.X_SQUARE], this.prevButtons[GAMEPAD_BUTTON.X_SQUARE]);
 
     setEdge(this.state.swap, this.currButtons[GAMEPAD_BUTTON.Y_TRIANGLE], this.prevButtons[GAMEPAD_BUTTON.Y_TRIANGLE]);
-    setEdge(this.state.tactical, this.currButtons[GAMEPAD_BUTTON.LB_L1], this.prevButtons[GAMEPAD_BUTTON.LB_L1]);
-    setEdge(this.state.grenade, this.currButtons[GAMEPAD_BUTTON.RB_R1], this.prevButtons[GAMEPAD_BUTTON.RB_R1]);
+
+    // 4b. 100ms LB+RB chord buffer: prevents single-bumper misfires when activating Kraken Overdrive
+    const safeDtMs = dtMs > 0 && Number.isFinite(dtMs) ? dtMs : 0;
+    const lbNow = this.currButtons[GAMEPAD_BUTTON.LB_L1];
+    const rbNow = this.currButtons[GAMEPAD_BUTTON.RB_R1];
+    const lbPressed = lbNow && !this.prevButtons[GAMEPAD_BUTTON.LB_L1];
+    const rbPressed = rbNow && !this.prevButtons[GAMEPAD_BUTTON.RB_R1];
+
+    let emitUltimate = false;
+    let emitTactical = false;
+    let emitGrenade = false;
+
+    if (this.chordConsumed) {
+      if (!lbNow && !rbNow) {
+        this.chordConsumed = false;
+      }
+    } else if (lbNow && rbNow && (lbPressed || rbPressed || this.chordPending !== 'none')) {
+      emitUltimate = true;
+      this.chordPending = 'none';
+      this.chordTimerMs = 0;
+      this.chordConsumed = true;
+    } else if (this.chordPending === 'lb') {
+      this.chordTimerMs += safeDtMs;
+      if (rbPressed) {
+        emitUltimate = true;
+        this.chordPending = 'none';
+        this.chordTimerMs = 0;
+        this.chordConsumed = lbNow || rbNow;
+      } else if (!lbNow || this.chordTimerMs >= this.chordWindowMs) {
+        emitTactical = true;
+        this.chordPending = 'none';
+        this.chordTimerMs = 0;
+      }
+    } else if (this.chordPending === 'rb') {
+      this.chordTimerMs += safeDtMs;
+      if (lbPressed) {
+        emitUltimate = true;
+        this.chordPending = 'none';
+        this.chordTimerMs = 0;
+        this.chordConsumed = lbNow || rbNow;
+      } else if (!rbNow || this.chordTimerMs >= this.chordWindowMs) {
+        emitGrenade = true;
+        this.chordPending = 'none';
+        this.chordTimerMs = 0;
+      }
+    } else {
+      if (lbPressed && rbPressed) {
+        emitUltimate = true;
+        this.chordConsumed = true;
+      } else if (lbPressed) {
+        this.chordPending = 'lb';
+        this.chordTimerMs = 0;
+      } else if (rbPressed) {
+        this.chordPending = 'rb';
+        this.chordTimerMs = 0;
+      }
+    }
+
+    const currUltHeld = emitUltimate || (this.chordConsumed && lbNow && rbNow);
+    const currTacticalActive = emitTactical || (this.prevTacticalActive && lbNow && !this.chordConsumed);
+    const currGrenadeActive = emitGrenade || (this.prevGrenadeActive && rbNow && !this.chordConsumed);
+
+    setEdge(this.state.ultimate, currUltHeld, this.prevUltimateHeld);
+    setEdge(this.state.tactical, currTacticalActive, this.prevTacticalActive);
+    setEdge(this.state.grenade, currGrenadeActive, this.prevGrenadeActive);
+    this.prevUltimateHeld = currUltHeld;
+    this.prevTacticalActive = currTacticalActive;
+    this.prevGrenadeActive = currGrenadeActive;
+
     setEdge(this.state.ads, this.currButtons[GAMEPAD_BUTTON.LT_L2], this.prevButtons[GAMEPAD_BUTTON.LT_L2]);
     setEdge(this.state.fire, this.currButtons[GAMEPAD_BUTTON.RT_R2], this.prevButtons[GAMEPAD_BUTTON.RT_R2]);
     setEdge(this.state.view, this.currButtons[GAMEPAD_BUTTON.VIEW_SELECT], this.prevButtons[GAMEPAD_BUTTON.VIEW_SELECT]);
@@ -842,6 +1187,10 @@ export class GamepadAdapter {
 
     this.state.hasActiveInput =
       anyButton ||
+      this.chordPending !== 'none' ||
+      this.state.ultimate.held ||
+      this.state.tactical.pressed ||
+      this.state.grenade.pressed ||
       this.state.moveX !== 0 ||
       this.state.moveY !== 0 ||
       this.state.aimX !== 0 ||

@@ -36,6 +36,7 @@ import {
   MouseAimDeltaResult,
   MousePointerTrackState,
   pickRombieArchetype,
+  PowerUpKind,
   resolveArenaMovement,
   resolveInitialControlMode,
   startWeaponReload,
@@ -96,14 +97,29 @@ import { MERC_REPAIR_AWARDS_POINTS, MercenaryCompanion } from './mercenary';
 import { computeRiotBombZombieDamage, RIOT_DUO_CONFIG, RiotDuoSystem } from './riotDuo';
 import { GUNPLAY_TUNING } from './tuning';
 import {
+  AdsMode,
+  CrouchMode,
   GamepadActionState,
   GamepadAdapter,
   InputSource,
+  loadGamepadAdsModeSetting,
+  loadGamepadAdsSensScaleSetting,
+  loadGamepadCrouchModeSetting,
   loadGamepadDeadzoneSetting,
   loadGamepadEnabledSetting,
+  loadGamepadLeftDeadzoneSetting,
+  loadGamepadRightDeadzoneSetting,
+  resolveGamepadAdsState,
+  saveGamepadAdsModeSetting,
+  saveGamepadAdsSensScaleSetting,
+  saveGamepadCrouchModeSetting,
   saveGamepadDeadzoneSetting,
   saveGamepadEnabledSetting,
+  saveGamepadLeftDeadzoneSetting,
+  saveGamepadRightDeadzoneSetting,
+  shouldIgnoreAccidentalTouch,
   shouldShowTouchControls,
+  stepGamepadSprintLatch,
 } from './gamepad';
 
 // Pre-allocated zero-GC scratch objects
@@ -326,13 +342,29 @@ export class GameEngine {
   private gamepadMoveX = 0;
   private gamepadMoveY = 0;
   private gamepadAdsHeld = false;
+  private gamepadAdsToggleActive = false;
   private gamepadFireHeld = false;
   private gamepadFireJustPressed = false;
   private gamepadSprintHeld = false;
   private gamepadSprintLatched = false;
   private gamepadInteractHeld = false;
+  private gamepadAdsMode: AdsMode = loadGamepadAdsModeSetting();
+  private gamepadCrouchMode: CrouchMode = loadGamepadCrouchModeSetting();
+  private gamepadAdsSensScale: number = loadGamepadAdsSensScaleSetting();
+  private lastGamepadActiveMs = -10000;
+  private lastGamepadMenuContainer: HTMLElement | null = null;
   private isCrouching = false;
   private crouchAlpha = 0;
+
+  // Feel & Juice state (zero-GC)
+  private landDipOffset = 0;
+  private landDipVel = 0;
+  private headshotChainCount = 0;
+  private headshotChainTimer = 0;
+  private headshotStreakCount = 0;
+  private multiKillCount = 0;
+  private multiKillWindowTimer = 0;
+  private powerUpDropCooldown = 0;
 
   // Step 4: Sniper Scope, Hold-Breath & Bolt-Action state (zero per-frame GC)
   private holdBreath: HoldBreathState = createHoldBreathState();
@@ -523,14 +555,24 @@ export class GameEngine {
         });
         if (res.hit) {
           this.state.hitmarkerTimer = 0.16;
-          this.state.hitmarkerKind = res.killed || isHeadshot ? 'crit' : 'hit';
+          this.state.hitmarkerKind = res.killed ? 'kill' : isHeadshot ? 'crit' : 'hit';
           this.crosshairAds.triggerHitmarker(res.killed ? 'kill' : isHeadshot ? 'head' : 'body');
           this.combatHud.spawnReticleHitMarker(10);
           if (isHeadshot) {
-            this.audio.playHeadshotDing();
-            this.state.hitstopTimer = 0.032;
+            this.headshotChainCount = Math.min(8, this.headshotChainCount + 1);
+            this.headshotChainTimer = 4.0;
+            this.audio.playHeadshotDing(this.headshotChainCount - 1);
+            this.state.hitstopTimer = 0.022;
+            this.crosshairAds.triggerCritPunch(0.65);
           } else {
             this.audio.playBodyHit();
+          }
+          if (res.killed) {
+            this.audio.playKillConfirm();
+            if (!isHeadshot) {
+              this.state.hitstopTimer = Math.max(this.state.hitstopTimer, 0.02);
+              this.crosshairAds.triggerCritPunch(0.45);
+            }
           }
         }
       },
@@ -601,6 +643,8 @@ export class GameEngine {
     this.gamepad = new GamepadAdapter({
       enabled: loadGamepadEnabledSetting(),
       deadzone: loadGamepadDeadzoneSetting(),
+      leftDeadzone: loadGamepadLeftDeadzoneSetting(),
+      rightDeadzone: loadGamepadRightDeadzoneSetting(),
       onConnectionChange: (connected) => {
         if (!connected) {
           this.clearGamepadInputs();
@@ -925,11 +969,70 @@ export class GameEngine {
 
   public setGamepadDeadzone(value: number): void {
     this.gamepad.setDeadzone(value);
-    saveGamepadDeadzoneSetting(this.gamepad.getDeadzone());
+    const dz = this.gamepad.getDeadzone();
+    saveGamepadDeadzoneSetting(dz);
+    saveGamepadLeftDeadzoneSetting(dz);
+    saveGamepadRightDeadzoneSetting(dz);
+    this.pushHudSnapshot();
+  }
+
+  public setGamepadAdsMode(mode: AdsMode): void {
+    if (this.gamepadAdsMode === mode) return;
+    this.gamepadAdsMode = mode;
+    saveGamepadAdsModeSetting(mode);
+    this.adsHeld = false;
+    this.gamepadAdsHeld = false;
+    this.gamepadAdsToggleActive = false;
+    this.pushHudSnapshot();
+  }
+
+  public setGamepadCrouchMode(mode: CrouchMode): void {
+    if (this.gamepadCrouchMode === mode) return;
+    this.gamepadCrouchMode = mode;
+    saveGamepadCrouchModeSetting(mode);
+    if (mode === 'hold') {
+      this.isCrouching = false;
+    }
+    this.pushHudSnapshot();
+  }
+
+  public setGamepadAdsSensScale(value: number): void {
+    if (!Number.isFinite(value)) return;
+    const clamped = Math.max(0.25, Math.min(1.0, Math.round(value * 100) / 100));
+    this.gamepadAdsSensScale = clamped;
+    saveGamepadAdsSensScaleSetting(clamped);
+    this.pushHudSnapshot();
+  }
+
+  public toggleScoreboard(): void {
+    if (this.state.phase !== 'playing') return;
+    this.state.scoreboardVisible = !this.state.scoreboardVisible;
+    this.pushHudSnapshot();
+  }
+
+  public triggerKrakenOverdrive(): void {
+    if (this.state.phase !== 'playing') return;
+    if (this.state.overdriveCharge < 100 || this.state.overdriveTimer > 0) return;
+    this.audio.unlock();
+    this.state.overdriveCharge = 0;
+    this.state.overdriveTimer = 8.0;
+    this.audio.playOverdriveActivate();
+    this.gamepad.rumble(180, 0.7, 0.9);
     this.pushHudSnapshot();
   }
 
   private onTouchActivityDetected(): void {
+    if (
+      shouldIgnoreAccidentalTouch(
+        this.lastInputSource,
+        this.gamepad.isEnabled(),
+        this.gamepad.isConnected(),
+        this.gamepad.state,
+        performance.now() - this.lastGamepadActiveMs
+      )
+    ) {
+      return;
+    }
     this.lastTouchInputMs = performance.now();
     if (this.lastInputSource !== 'touch') {
       this.lastInputSource = 'touch';
@@ -941,6 +1044,7 @@ export class GameEngine {
     this.gamepadMoveX = 0;
     this.gamepadMoveY = 0;
     this.gamepadAdsHeld = false;
+    this.gamepadAdsToggleActive = false;
     this.gamepadFireHeld = false;
     this.gamepadFireJustPressed = false;
     this.gamepadSprintHeld = false;
@@ -989,33 +1093,53 @@ export class GameEngine {
       }
     }
 
-    if (!activeContainer) return;
+    if (!activeContainer) {
+      this.lastGamepadMenuContainer = null;
+      return;
+    }
 
     const focusables = Array.from(
       activeContainer.querySelectorAll<HTMLElement>('button:not([disabled]), input[type="range"]:not([disabled])')
     );
     if (focusables.length === 0) return;
 
+    if (activeContainer !== this.lastGamepadMenuContainer) {
+      this.lastGamepadMenuContainer = activeContainer;
+      const curActive = document.activeElement as HTMLElement | null;
+      if (!curActive || !activeContainer.contains(curActive)) {
+        focusables[0].focus();
+      }
+    }
+
     const activeEl = document.activeElement as HTMLElement | null;
     const currentIdx = activeEl ? focusables.indexOf(activeEl) : -1;
+    const isSliderFocused =
+      currentIdx >= 0 && activeEl instanceof HTMLInputElement && activeEl.type === 'range';
 
-    // Horizontal adjustment on focused range slider (sensitivity / deadzone)
-    if (
-      currentIdx >= 0 &&
-      activeEl instanceof HTMLInputElement &&
-      activeEl.type === 'range' &&
-      (gp.navLeft || gp.navRight)
-    ) {
+    // Horizontal adjustment on focused range slider (never jumps vertical focus)
+    if (isSliderFocused && (gp.navLeft || gp.navRight)) {
       const dir = gp.navRight ? 1 : -1;
       if (activeEl.id === 'look-sens-slider' || activeEl.dataset.testid === 'look-sens-slider') {
         this.setLookSensitivity(this.lookSensitivity + dir * 0.1);
       } else if (activeEl.dataset.testid === 'gamepad-deadzone-slider') {
         this.setGamepadDeadzone(this.gamepad.getDeadzone() + dir * 0.01);
+      } else if (activeEl.dataset.testid === 'gamepad-ads-sens-slider') {
+        this.setGamepadAdsSensScale(this.gamepadAdsSensScale + dir * 0.05);
       }
       return;
     }
 
-    const navDelta = gp.navDown || gp.navRight ? 1 : gp.navUp || gp.navLeft ? -1 : 0;
+    const navDelta = isSliderFocused
+      ? gp.navDown
+        ? 1
+        : gp.navUp
+        ? -1
+        : 0
+      : gp.navDown || gp.navRight
+      ? 1
+      : gp.navUp || gp.navLeft
+      ? -1
+      : 0;
     if (navDelta !== 0) {
       const nextIdx =
         currentIdx < 0
@@ -1044,9 +1168,14 @@ export class GameEngine {
       return;
     }
 
-    if (gp.hasActiveInput && this.lastInputSource !== 'gamepad') {
-      this.lastInputSource = 'gamepad';
-      this.pushHudSnapshot();
+    if (gp.hasActiveInput) {
+      this.lastGamepadActiveMs = performance.now();
+      if (this.lastInputSource !== 'gamepad') {
+        this.lastInputSource = 'gamepad';
+        this.adsHeld = false;
+        this.gamepadAdsToggleActive = false;
+        this.pushHudSnapshot();
+      }
     }
 
     if (this.state.phase !== 'playing') {
@@ -1054,6 +1183,7 @@ export class GameEngine {
       this.handleGamepadMenuNavigation(gp);
       return;
     }
+    this.lastGamepadMenuContainer = null;
 
     if (this.isPortrait && (this.isTouchDevice || this.controlMode === 'touch')) {
       this.clearGamepadInputs();
@@ -1071,22 +1201,27 @@ export class GameEngine {
       return;
     }
 
-    // View / Select button (buttons[8]) toggles perf overlay cleanly
+    // View / Select button (buttons[8]) toggles Stats / Scoreboard overlay
     if (gp.view.pressed) {
-      this.togglePerfOverlay();
+      this.toggleScoreboard();
     }
 
     // Continuous movement sticks (zeroed immediately when inside radial deadzone)
     this.gamepadMoveX = gp.moveX;
     this.gamepadMoveY = gp.moveY;
 
-    // Right stick look / aim with smooth non-linear FPS curve + ADS scaling
+    const activeSpec = WEAPONS[this.state.activeWeapon];
+
+    // Right stick look / aim with smooth non-linear FPS curve + ADS sensitivity scaling
     if (gp.aimX !== 0 || gp.aimY !== 0) {
       const curveX = gp.aimX * (0.38 + 0.62 * Math.abs(gp.aimX));
       const curveY = gp.aimY * (0.38 + 0.62 * Math.abs(gp.aimY));
       const sensScale = this.lookSensitivity / 1.2;
       const adsScale = this.state.isAds
-        ? Math.max(0.18, Math.min(1.0, WEAPONS[this.state.activeWeapon].adsSensitivityScale))
+        ? Math.max(
+            0.15,
+            Math.min(1.0, this.gamepadAdsSensScale * (activeSpec.hasScopeOverlay ? 0.52 : 1.0))
+          )
         : 1.0;
       const dYaw = -curveX * 2.55 * sensScale * adsScale * dt;
       const dPitch = -curveY * 1.8 * sensScale * adsScale * dt;
@@ -1099,26 +1234,38 @@ export class GameEngine {
       this.crosshairAds.addLookInertia(dYaw, dPitch);
     }
 
-    // Triggers (LT/L2 ADS, RT/R2 Fire with analog hysteresis)
-    this.gamepadAdsHeld = gp.ads.held;
+    // Triggers (LT/L2 ADS respecting Hold vs Toggle, RT/R2 Fire with analog hysteresis)
+    const adsRes = resolveGamepadAdsState(this.gamepadAdsMode, gp.ads, this.gamepadAdsToggleActive);
+    this.gamepadAdsHeld = adsRes.active;
+    this.gamepadAdsToggleActive = adsRes.nextToggleActive;
+    if (this.gamepadAdsMode === 'hold' && gp.ads.released) {
+      this.adsHeld = false;
+    }
+
     this.gamepadFireHeld = gp.fire.held;
     if (gp.fire.pressed) {
       this.audio.unlock();
       this.gamepadFireJustPressed = true;
     }
 
-    // L3 Sprint (toggle latch while moving forward + hold breath while scoped)
+    // L3 Sprint (toggle latch on forward/diagonal stick; scoped sniper uses L3 solely for Hold Breath)
+    const isScopedSniper = this.state.isAds && activeSpec.hasScopeOverlay === true;
     this.gamepadSprintHeld = gp.sprint.held;
-    if (gp.sprint.pressed) {
-      if (this.gamepadMoveY > 0.25) {
-        this.gamepadSprintLatched = !this.gamepadSprintLatched;
-        if (this.gamepadSprintLatched) {
-          this.isCrouching = false;
-        }
+    if (!isScopedSniper) {
+      const canContinue =
+        !this.state.isAds &&
+        this.state.stamina > (this.gamepadSprintLatched ? 0.5 : 6);
+      const nextLatched = stepGamepadSprintLatch(
+        this.gamepadSprintLatched,
+        gp.sprint.pressed,
+        this.gamepadMoveX,
+        this.gamepadMoveY,
+        canContinue
+      );
+      if (nextLatched && !this.gamepadSprintLatched) {
+        this.isCrouching = false;
       }
-    }
-    if (this.gamepadMoveY <= 0.25) {
-      this.gamepadSprintLatched = false;
+      this.gamepadSprintLatched = nextLatched;
     }
 
     // R3 Melee
@@ -1132,17 +1279,19 @@ export class GameEngine {
       this.triggerJump();
     }
 
-    // B / Circle — Crouch (or cancel barricade placement)
-    if (gp.crouch.pressed) {
-      if (this.barricades.isPlacing()) {
+    // B / Circle — Crouch (respects Toggle vs Hold mode, or cancels barricade placement)
+    if (this.barricades.isPlacing()) {
+      if (gp.crouch.pressed) {
         this.barricades.cancelPlacement();
         this.pushHudSnapshot();
-      } else {
-        this.isCrouching = !this.isCrouching;
       }
+    } else if (this.gamepadCrouchMode === 'hold') {
+      this.isCrouching = gp.crouch.held && !this.currentIsSprinting;
+    } else if (gp.crouch.pressed) {
+      this.isCrouching = !this.isCrouching;
     }
 
-    // X / Square — Context Interact (with hold-to-repair window) or Reload
+    // X / Square — Smart Reload / Context Interact (hold to repair windows)
     this.gamepadInteractHeld = gp.interact.held;
     if (gp.interact.pressed) {
       this.audio.unlock();
@@ -1178,12 +1327,17 @@ export class GameEngine {
       this.cycleOwnedWeapon(1);
     }
 
-    // RB / R1 — Lethal / Frag Grenade
+    // LB+RB Chord — Kraken Overdrive Ultimate
+    if (gp.ultimate.pressed) {
+      this.triggerKrakenOverdrive();
+    }
+
+    // RB / R1 — Frag Grenade (chord-buffered)
     if (gp.grenade.pressed) {
       this.triggerThrowGrenade();
     }
 
-    // LB / L1 — Tactical / Utility (Claymore or Sandbag Barricade)
+    // LB / L1 — Tactical (Claymore or Sandbag Barricade, chord-buffered)
     if (gp.tactical.pressed) {
       if (this.barricades.isPlacing()) {
         const placed = this.barricades.handleInteractKey();
@@ -1199,25 +1353,21 @@ export class GameEngine {
       }
     }
 
-    // D-Pad quick actions
+    // D-Pad quick actions: Up Barricade, Down Mute, Left Prev Weapon, Right Claymore quick-place
     if (gp.dpadUp.pressed) {
       const placed = this.barricades.handleInteractKey();
       if (placed) this.audio.playPurchase();
       else if (this.barricades.isPlacing()) this.audio.playReloadClick();
       this.pushHudSnapshot();
     }
+    if (gp.dpadDown.pressed) {
+      this.toggleMute();
+    }
     if (gp.dpadLeft.pressed) {
       this.cycleOwnedWeapon(-1);
     }
     if (gp.dpadRight.pressed) {
-      this.cycleOwnedWeapon(1);
-    }
-    if (gp.dpadDown.pressed) {
-      if (this.state.claymores > 0) {
-        this.triggerPlaceClaymore();
-      } else {
-        this.toggleMute();
-      }
+      this.triggerPlaceClaymore();
     }
   }
 
@@ -1424,6 +1574,15 @@ export class GameEngine {
     this.pitch = 0;
     this.isCrouching = false;
     this.crouchAlpha = 0;
+    this.landDipOffset = 0;
+    this.landDipVel = 0;
+    this.headshotChainCount = 0;
+    this.headshotChainTimer = 0;
+    this.headshotStreakCount = 0;
+    this.multiKillCount = 0;
+    this.multiKillWindowTimer = 0;
+    this.powerUpDropCooldown = 0;
+    this.lastGamepadMenuContainer = null;
     this.recoilOffset = 0;
     this.camRecoilPitch = 0;
     this.camRecoilPitchVel = 0;
@@ -1653,6 +1812,11 @@ export class GameEngine {
       this.adsHeld = !this.adsHeld;
     } else if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
       this.tryMeleeSlash();
+    } else if (e.code === 'KeyU' && !e.repeat) {
+      this.triggerKrakenOverdrive();
+    } else if (e.code === 'Tab' && !e.repeat) {
+      e.preventDefault();
+      this.toggleScoreboard();
     } else if (e.code === 'KeyH') {
       this.hitboxDebug.toggle();
     }
@@ -2382,7 +2546,12 @@ export class GameEngine {
     const fromMercenary = opts?.fromMercenary === true;
     const fromTurret = opts?.fromTurret === true;
 
-    entity.hp -= damage;
+    const effectiveDamage =
+      this.state.instaKillTimer > 0 && !fromMercenary && !fromTurret
+        ? Math.max(damage, entity.hp + 1)
+        : damage;
+
+    entity.hp -= effectiveDamage;
     this.ai.triggerHitReaction(
       entity,
       isHeadshot,
@@ -2408,7 +2577,7 @@ export class GameEngine {
       : 0;
 
     if (reward > 0) {
-      awardDoubloons(this.state, reward);
+      const awarded = awardDoubloons(this.state, reward);
       if (!fromMercenary) {
         const popupKind: FloatingPointKind = killed
           ? isMelee
@@ -2417,7 +2586,7 @@ export class GameEngine {
             ? 'head_kill'
             : 'body_kill'
           : 'hit';
-        this.combatHud.spawnPointsPopup(reward, popupKind);
+        this.combatHud.spawnPointsPopup(awarded, popupKind);
       }
     }
 
@@ -2449,6 +2618,51 @@ export class GameEngine {
       }
       if (!fromMercenary && !fromTurret) {
         this.audio.playZombieDeath();
+
+        // 1. Kraken Overdrive charge (0-100% from kills/headshots)
+        if (this.state.overdriveTimer <= 0) {
+          const chargeGain = isHeadshot ? 14 : isMelee ? 12 : 8;
+          this.state.overdriveCharge = Math.min(100, this.state.overdriveCharge + chargeGain);
+        }
+
+        // 2. Headshot & Multi-Kill streak callout badges (5x / 10x)
+        if (isHeadshot) {
+          this.headshotStreakCount += 1;
+          if (this.headshotStreakCount === 5 || (this.headshotStreakCount >= 10 && this.headshotStreakCount % 5 === 0)) {
+            this.state.streakBadgeText =
+              this.headshotStreakCount >= 10
+                ? `${this.headshotStreakCount}x DEADEYE STREAK`
+                : '5x HEADSHOT STREAK';
+            this.state.streakBadgeTimer = 2.2;
+            this.audio.playStreakChime();
+          }
+        } else {
+          this.headshotStreakCount = 0;
+        }
+
+        this.multiKillCount += 1;
+        this.multiKillWindowTimer = 3.5;
+        if (this.multiKillCount === 5 || this.multiKillCount === 10) {
+          this.state.streakBadgeText =
+            this.multiKillCount >= 10 ? '10x RAMPAGE!' : '5x MULTI-KILL';
+          this.state.streakBadgeTimer = 2.2;
+          this.audio.playStreakChime();
+        }
+
+        // 3. Rare pooled Power-Up Drop (Max Ammo, Double Doubloons, Insta-Kill, Carpenter)
+        if (this.powerUpDropCooldown <= 0 && Math.random() < 0.07) {
+          const roll = Math.random();
+          const dropKind: PowerUpKind =
+            roll < 0.28
+              ? 'max_ammo'
+              : roll < 0.56
+              ? 'double_points'
+              : roll < 0.8
+              ? 'insta_kill'
+              : 'carpenter';
+          this.pools.spawnPowerUpDrop(dropKind, entity.x, entity.z);
+          this.powerUpDropCooldown = 4.5;
+        }
       }
       this.state.kills += 1;
       this.state.waveKills += 1;
@@ -2520,6 +2734,7 @@ export class GameEngine {
     this.meleeCooldown = CONFIG.MELEE_COOLDOWN;
     this.meleeAnimTimer = 0.24;
     this.adsHeld = false;
+    this.gamepadAdsToggleActive = false;
     this.audio.playMeleeSlash();
 
     const fwdX = -Math.sin(this.yaw);
@@ -2587,11 +2802,12 @@ export class GameEngine {
 
       if (res.hit) {
         this.audio.playMeleeHit();
+        if (res.killed) this.audio.playKillConfirm();
         this.gamepad.rumble(55, 0.35, 0.45);
         this.state.hitstopTimer = 0.04;
         this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + 0.24);
         this.state.hitmarkerTimer = 0.18;
-        this.state.hitmarkerKind = res.killed ? 'crit' : 'hit';
+        this.state.hitmarkerKind = res.killed ? 'kill' : 'hit';
         this.crosshairAds.triggerHitmarker(res.killed ? 'kill' : 'body');
         this.pushHudSnapshot();
       }
@@ -2629,7 +2845,7 @@ export class GameEngine {
     }
 
     ammo.mag -= 1;
-    this.state.fireCooldown = 1 / spec.fireRate;
+    this.state.fireCooldown = (1 / spec.fireRate) * (this.state.overdriveTimer > 0 ? 0.72 : 1.0);
     if (ammo.mag > 0 && ammo.mag / spec.magSize <= 0.2) {
       this.audio.playLowAmmoTick();
     }
@@ -2637,7 +2853,7 @@ export class GameEngine {
       this.boltCycleDuration = spec.boltCycleTimeS ?? 0.88;
       this.boltCycleTimer = this.boltCycleDuration;
       this.audio.playBoltCycle();
-      if (this.sniperAutoUnscope && this.adsHeld) {
+      if (this.sniperAutoUnscope && this.state.isAds) {
         this.autoUnscopeTimer = Math.min(0.65, this.boltCycleDuration * 0.72);
       }
     }
@@ -2997,14 +3213,24 @@ export class GameEngine {
 
     if (anyHit) {
       this.state.hitmarkerTimer = 0.16;
-      this.state.hitmarkerKind = anyKill || anyHeadshot ? 'crit' : 'hit';
+      this.state.hitmarkerKind = anyKill ? 'kill' : anyHeadshot ? 'crit' : 'hit';
       this.crosshairAds.triggerHitmarker(anyKill ? 'kill' : anyHeadshot ? 'head' : 'body');
       this.combatHud.spawnReticleHitMarker(10);
       if (anyHeadshot) {
-        this.audio.playHeadshotDing();
-        this.state.hitstopTimer = 0.032;
+        this.headshotChainCount = Math.min(8, this.headshotChainCount + 1);
+        this.headshotChainTimer = 4.0;
+        this.audio.playHeadshotDing(this.headshotChainCount - 1);
+        this.state.hitstopTimer = 0.022;
+        this.crosshairAds.triggerCritPunch(0.65);
       } else {
         this.audio.playBodyHit();
+      }
+      if (anyKill) {
+        this.audio.playKillConfirm();
+        if (!anyHeadshot) {
+          this.state.hitstopTimer = Math.max(this.state.hitstopTimer, 0.02);
+          this.crosshairAds.triggerCritPunch(0.45);
+        }
       }
     }
 
@@ -3256,11 +3482,25 @@ export class GameEngine {
     }
     const simDt = this.state.hitstopTimer > 0 ? 0 : dt;
 
-    // Decay HUD / camera feedback timers
+    // Decay HUD / camera feedback & power-up timers
     if (this.state.hitmarkerTimer > 0) this.state.hitmarkerTimer = Math.max(0, this.state.hitmarkerTimer - dt);
     if (this.state.damageFlash > 0) this.state.damageFlash = Math.max(0, this.state.damageFlash - dt * 2.8);
     if (this.state.cameraTrauma > 0) this.state.cameraTrauma = Math.max(0, this.state.cameraTrauma - dt * 2.4);
     if (this.state.waveBannerTimer > 0) this.state.waveBannerTimer = Math.max(0, this.state.waveBannerTimer - dt);
+    if (this.state.overdriveTimer > 0) this.state.overdriveTimer = Math.max(0, this.state.overdriveTimer - dt);
+    if (this.state.doublePointsTimer > 0) this.state.doublePointsTimer = Math.max(0, this.state.doublePointsTimer - dt);
+    if (this.state.instaKillTimer > 0) this.state.instaKillTimer = Math.max(0, this.state.instaKillTimer - dt);
+    if (this.state.powerUpBannerTimer > 0) this.state.powerUpBannerTimer = Math.max(0, this.state.powerUpBannerTimer - dt);
+    if (this.state.streakBadgeTimer > 0) this.state.streakBadgeTimer = Math.max(0, this.state.streakBadgeTimer - dt);
+    if (this.powerUpDropCooldown > 0) this.powerUpDropCooldown = Math.max(0, this.powerUpDropCooldown - dt);
+    if (this.headshotChainTimer > 0) {
+      this.headshotChainTimer = Math.max(0, this.headshotChainTimer - dt);
+      if (this.headshotChainTimer === 0) this.headshotChainCount = 0;
+    }
+    if (this.multiKillWindowTimer > 0) {
+      this.multiKillWindowTimer = Math.max(0, this.multiKillWindowTimer - dt);
+      if (this.multiKillWindowTimer === 0) this.multiKillCount = 0;
+    }
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
@@ -3306,7 +3546,10 @@ export class GameEngine {
       this.adsHeld = false;
     }
 
-    const effectiveAdsHeld = this.adsHeld || this.gamepadAdsHeld;
+    const effectiveAdsHeld =
+      this.lastInputSource === 'gamepad'
+        ? this.gamepadAdsHeld
+        : this.adsHeld || this.gamepadAdsHeld;
     this.state.isAds =
       effectiveAdsHeld &&
       !this.state.isReloading &&
@@ -3337,16 +3580,20 @@ export class GameEngine {
         this.touchFireJustPressed ||
         this.gamepadFireJustPressed;
 
+    const staminaOk = this.currentIsSprinting ? this.state.stamina > 0.5 : this.state.stamina > 6;
+    const isScopedSniper = this.state.isAds && activeSpec.hasScopeOverlay === true;
+    const gamepadSprintIntent =
+      this.gamepadSprintLatched ||
+      (this.gamepadSprintHeld && this.gamepadMoveY > 0.1 && !isScopedSniper);
     const wantsSprint =
       (this.heldKeys.has('ShiftLeft') ||
         this.heldKeys.has('ShiftRight') ||
         this.touchSprint ||
-        this.gamepadSprintHeld ||
-        this.gamepadSprintLatched) &&
+        gamepadSprintIntent) &&
       isMoving &&
       !this.state.isAds &&
       !triggerEngaged &&
-      this.state.stamina > 2;
+      staminaOk;
 
     if (wantsSprint) {
       this.isCrouching = false;
@@ -3358,7 +3605,7 @@ export class GameEngine {
       this.state.stamina = Math.max(0, this.state.stamina - CONFIG.STAMINA_DRAIN_PER_SEC * simDt);
       this.state.staminaRegenTimer = CONFIG.STAMINA_REGEN_DELAY;
     } else {
-      if (this.state.stamina <= 2 || triggerEngaged || this.state.isAds) {
+      if (this.state.stamina <= 0.5 || triggerEngaged || this.state.isAds) {
         this.gamepadSprintLatched = false;
       }
       if (this.sprintToFireTimer > 0) {
@@ -3379,7 +3626,8 @@ export class GameEngine {
       : wantsSprint
       ? CONFIG.PLAYER_SPEED_SPRINT
       : CONFIG.PLAYER_SPEED_WALK;
-    const moveSpeed = this.isCrouching ? baseMoveSpeed * 0.62 : baseMoveSpeed;
+    const overdriveSpeedMult = this.state.overdriveTimer > 0 ? 1.18 : 1.0;
+    const moveSpeed = (this.isCrouching ? baseMoveSpeed * 0.62 : baseMoveSpeed) * overdriveSpeedMult;
 
     _forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -3424,7 +3672,7 @@ export class GameEngine {
     this.playerX = _pushScratch.x;
     this.playerZ = _pushScratch.z;
 
-    // Jump with coyote time & input buffer
+    // Jump with coyote time & input buffer + subtle landing dip spring
     if (this.playerGrounded) this.coyoteTimer = 0.1;
     else this.coyoteTimer = Math.max(0, this.coyoteTimer - simDt);
 
@@ -3441,10 +3689,19 @@ export class GameEngine {
       this.playerVy -= CONFIG.GRAVITY * simDt;
       this.playerY += this.playerVy * simDt;
       if (this.playerY <= CONFIG.PLAYER_EYE_HEIGHT) {
+        const impactSpeed = Math.abs(this.playerVy);
         this.playerY = CONFIG.PLAYER_EYE_HEIGHT;
         this.playerVy = 0;
         this.playerGrounded = true;
+        this.landDipVel -= Math.min(1.65, Math.max(0.45, impactSpeed * 0.16));
       }
+    }
+
+    this.landDipVel += (-this.landDipOffset * 190 - this.landDipVel * 24) * dt;
+    this.landDipOffset = THREE.MathUtils.clamp(this.landDipOffset + this.landDipVel * dt, -0.14, 0.04);
+    if (Math.abs(this.landDipOffset) < 0.0002 && Math.abs(this.landDipVel) < 0.001) {
+      this.landDipOffset = 0;
+      this.landDipVel = 0;
     }
 
     // Passive classic CoD Zombies health regen (delay + smooth recovery to current maxHp)
@@ -3466,7 +3723,8 @@ export class GameEngine {
       this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
     }
     if (this.state.isReloading) {
-      const reloadStep = stepWeaponReload(this.state, dt);
+      const reloadDt = dt * (this.state.overdriveTimer > 0 ? 1.55 : 1.0);
+      const reloadStep = stepWeaponReload(this.state, reloadDt);
       if (reloadStep === 'seated') {
         this.audio.playMagSeat();
         this.pushHudSnapshot();
@@ -3491,7 +3749,7 @@ export class GameEngine {
       this.heldKeys.has('ShiftLeft') ||
       this.heldKeys.has('ShiftRight') ||
       this.touchSteadyHeld ||
-      this.gamepadSprintHeld ||
+      (this.state.isAds && activeSpec.hasScopeOverlay === true && this.gamepadSprintHeld) ||
       this.autoSteadyScope;
     const breathRes = stepHoldBreath(this.holdBreath, dt, isScopedNow, wantsHoldBreath);
     if (breathRes.startedHold) {
@@ -3586,7 +3844,11 @@ export class GameEngine {
       dt
     );
     const crouchEyeOffset = this.crouchAlpha * 0.48;
-    this.camera.position.set(this.playerX, this.playerY - crouchEyeOffset + headBob, this.playerZ);
+    this.camera.position.set(
+      this.playerX,
+      this.playerY - crouchEyeOffset + headBob + this.landDipOffset,
+      this.playerZ
+    );
     this.camera.rotation.set(
       THREE.MathUtils.clamp(
         this.pitch + this.camRecoilPitch + shakePitch + scopePitchSway,
@@ -3606,12 +3868,16 @@ export class GameEngine {
       this.weaponPivot.position.x += Math.cos(this.walkBobPhase) * 0.009 * swayScale;
       this.weaponPivot.position.y += Math.sin(this.walkBobPhase * 2) * 0.0085 * swayScale;
     }
+    this.weaponPivot.position.y += this.landDipOffset * 0.35 * VIEWMODEL_SCALE;
     if (this.sprintCantAlpha > 0.005) {
-      this.weaponPivot.position.x -= this.sprintCantAlpha * 0.042 * VIEWMODEL_SCALE;
-      this.weaponPivot.position.y -= this.sprintCantAlpha * 0.038 * VIEWMODEL_SCALE;
-      this.weaponPivot.rotation.x -= this.sprintCantAlpha * 0.14;
-      this.weaponPivot.rotation.y += this.sprintCantAlpha * 0.36;
-      this.weaponPivot.rotation.z += this.sprintCantAlpha * 0.22;
+      this.weaponPivot.position.x -= this.sprintCantAlpha * 0.068 * VIEWMODEL_SCALE;
+      this.weaponPivot.position.y -=
+        this.sprintCantAlpha *
+        (0.044 + Math.sin(this.walkBobPhase) * 0.016) *
+        VIEWMODEL_SCALE;
+      this.weaponPivot.rotation.x -= this.sprintCantAlpha * 0.16;
+      this.weaponPivot.rotation.y += this.sprintCantAlpha * 0.48;
+      this.weaponPivot.rotation.z += this.sprintCantAlpha * 0.28;
     }
     if (this.meleeAnimTimer > 0) {
       const p = 1 - this.meleeAnimTimer / 0.24;
@@ -4024,7 +4290,35 @@ export class GameEngine {
       this.riotDuo.npcs
     );
 
-    // 6. Imperative Zero-Churn Combat HUD (Floating Points, Directional Damage Arcs & Vignette)
+    // 6. Imperative Zero-Churn Combat HUD (Floating Points, Directional Damage Arcs, Vignette & Last-Rombie Compass)
+    this.pools.updatePowerUps(simDt, this.elapsedTime, this.playerX, this.playerZ, (kind, px, pz) => {
+      this.handlePowerUpPickup(kind, px, pz);
+    });
+    if (this.state.waveSpawned >= this.state.waveTotalToSpawn && activeLivingCount === 1) {
+      let lastR: { x: number; z: number } | null = null;
+      for (let i = 0; i < this.pools.rombies.length; i++) {
+        const r = this.pools.rombies[i];
+        if (r.active && !r.isDying) {
+          lastR = r;
+          break;
+        }
+      }
+      if (lastR) {
+        this.combatHud.updateLastRombieCompass(
+          true,
+          this.playerX,
+          this.playerZ,
+          this.yaw,
+          lastR.x,
+          lastR.z
+        );
+      } else {
+        this.combatHud.updateLastRombieCompass(false, 0, 0, 0, 0, 0);
+      }
+    } else {
+      this.combatHud.updateLastRombieCompass(false, 0, 0, 0, 0, 0);
+    }
+
     this.combatHud.update(
       dt,
       this.playerX,
@@ -4046,6 +4340,46 @@ export class GameEngine {
       this.hudSyncTimer = 0;
       this.pushHudSnapshot(activeLivingCount);
     }
+  }
+
+  private handlePowerUpPickup(kind: PowerUpKind, px: number, pz: number): void {
+    this.audio.playPowerUpChime(kind);
+    this.gamepad.rumble(90, 0.4, 0.5);
+    let sparkHex: number = CONFIG.COLORS.GOLD_DOUBLOON;
+    if (kind === 'max_ammo') {
+      for (let i = 0; i < this.state.ownedWeapons.length; i++) {
+        const id = this.state.ownedWeapons[i];
+        const spec = WEAPONS[id];
+        this.state.weaponAmmo[id].mag = spec.magSize;
+        this.state.weaponAmmo[id].reserve = spec.maxReserve;
+      }
+      this.state.isReloading = false;
+      this.state.reloadTimer = 0;
+      this.state.grenades = Math.min(CONFIG.GRENADE_MAX_COUNT, this.state.grenades + 2);
+      this.state.powerUpBannerText = 'MAX AMMO!';
+      sparkHex = CONFIG.COLORS.GOLD_DOUBLOON;
+    } else if (kind === 'double_points') {
+      this.state.doublePointsTimer = 25.0;
+      this.state.powerUpBannerText = 'DOUBLE DOUBLOONS!';
+      sparkHex = CONFIG.COLORS.CURSED_EMERALD;
+    } else if (kind === 'insta_kill') {
+      this.state.instaKillTimer = 20.0;
+      this.state.powerUpBannerText = 'INSTA-KILL!';
+      sparkHex = 0xff4d4d;
+    } else {
+      for (let i = 0; i < this.armory.windows.length; i++) {
+        const w = this.armory.windows[i];
+        this.armory.repairWindowBoard(i, w.maxBoards);
+      }
+      this.audio.playPlankRepair();
+      const bonus = awardDoubloons(this.state, 200);
+      this.combatHud.spawnPointsPopup(bonus, 'body_kill');
+      this.state.powerUpBannerText = 'CARPENTER — WINDOWS REPAIRED!';
+      sparkHex = 0x7cf8ff;
+    }
+    this.state.powerUpBannerTimer = 2.6;
+    this.pools.spawnSparks(px, 1.0, pz, 14, sparkHex);
+    this.pushHudSnapshot();
   }
 
   private updateMysteryBoxVisuals(simDt: number): void {
@@ -4189,7 +4523,11 @@ export class GameEngine {
         this.gamepad.isEnabled(),
         this.gamepad.isConnected(),
         this.lastInputSource
-      )
+      ),
+      this.currentIsSprinting,
+      this.gamepadAdsMode,
+      this.gamepadCrouchMode,
+      this.gamepadAdsSensScale
     );
     if (this.lastHudSnapshot && hudSnapshotsEqual(this.lastHudSnapshot, snapshot)) {
       return;

@@ -101,6 +101,63 @@ canvas {
   transform: translate(-50%, -50%) rotate(45deg) translateX(7px);
 }
 
+.hm-kill-ring {
+  position: absolute;
+  inset: 1px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(0.75);
+}
+
+.hitmarker[data-kind="kill"] .hm-leg {
+  width: 9px;
+  height: 2.5px;
+  box-shadow: 0 0 5px rgba(255, 74, 61, 0.95);
+}
+
+.hitmarker[data-kind="kill"] .hm-kill-ring {
+  opacity: 0.72;
+  transform: scale(1.05);
+}
+
+.overdrive-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 23;
+  opacity: 0;
+  box-shadow: inset 0 0 92px 22px rgba(244, 190, 66, 0.34);
+  transition: opacity 180ms ease;
+  will-change: opacity;
+}
+
+.last-rombie-compass {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background: rgba(9, 18, 28, 0.85);
+  border: 1px solid rgba(255, 92, 92, 0.65);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  will-change: opacity;
+}
+
+.last-rombie-arrow {
+  width: 14px;
+  height: 14px;
+  color: #ff6b5a;
+  will-change: transform;
+}
+
 .damage-vignette {
   position: fixed;
   inset: 0;

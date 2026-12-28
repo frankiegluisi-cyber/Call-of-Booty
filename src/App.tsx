@@ -72,6 +72,10 @@ export default function App() {
         onPlaceClaymore={() => engineRef.current?.triggerPlaceClaymore()}
         onToggleGamepad={() => engineRef.current?.toggleGamepadEnabled()}
         onSetGamepadDeadzone={(val) => engineRef.current?.setGamepadDeadzone(val)}
+        onSetGamepadAdsMode={(mode) => engineRef.current?.setGamepadAdsMode(mode)}
+        onSetGamepadCrouchMode={(mode) => engineRef.current?.setGamepadCrouchMode(mode)}
+        onSetGamepadAdsSensScale={(val) => engineRef.current?.setGamepadAdsSensScale(val)}
+        onActivateOverdrive={() => engineRef.current?.triggerKrakenOverdrive()}
       />
     </main>
   );

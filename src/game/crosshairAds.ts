@@ -233,9 +233,16 @@ export class CrosshairAdsController {
 
     const el = this.dom.hitmarker;
     if (el) {
+      el.dataset.kind = kind;
       el.style.color = this.hmColor;
       el.style.opacity = '1';
       el.style.transform = `scale(${this.hmStartScale})`;
+    }
+  }
+
+  public triggerCritPunch(fovDeg = 0.65): void {
+    if (fovDeg > 0) {
+      this.fovKick = Math.min(5.0, this.fovKick + fovDeg);
     }
   }
 
@@ -446,6 +453,7 @@ export class CrosshairAdsController {
     }
     if (this.dom.hitmarker) {
       this.dom.hitmarker.style.opacity = '0';
+      delete this.dom.hitmarker.dataset.kind;
     }
     this.syncReticleDom();
   }
