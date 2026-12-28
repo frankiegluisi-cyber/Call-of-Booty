@@ -13,6 +13,7 @@ export {
   type WeaponId,
   type WeaponSpec,
 } from './weapons';
+import { createPerkObstacles, PERK_SPECS } from './perks';
 
 export type RombieArchetype = 'deckhand' | 'cutthroat' | 'quartermaster';
 
@@ -130,26 +131,58 @@ export const CONFIG = {
   SNIPER_BUY_COST: 2200,
   AMMO_BOX_COST: 250,
   PIER_GATE_COST: 750,
-  PERK_JUGG_COST: 2000,
+  PERK_JUGG_COST: PERK_SPECS.juggernog.cost,
   PERK_JUGG_MAX_HP: 160,
   MERC_COST: 1500,
   RIOT_DUO_COST: 1000,
   INTERACT_RANGE: 3.4,
   ARMORY_INTERACT_RANGE: 2.6,
 
-  WALL_BUY_POS: { x: -16.0, y: 1.15, z: 7.5 },
-  PIER_GATE_POS: { x: 18.0, y: 1.2, z: 0.0 },
-  PERK_JUGG_POS: { x: 14.0, y: 1.15, z: -2.0 },
+  // SMG Wall-Buy inside Room A (Powder Magazine) & Shotgun Wall-Buy inside Room B (Harbor Morgue)
+  WALL_BUY_POS: { x: -17.0, y: 1.45, z: 5.35 },
+  ROOM_B_SHOTGUN_POS: { x: 17.0, y: 1.45, z: -5.35 },
+  PIER_GATE_POS: { x: 28.5, y: 1.2, z: 0.0 },
+  PERK_JUGG_POS: PERK_SPECS.juggernog.position,
 
   // Expanded Armory Starting Hub (20m × 15m × 4.6m tall)
   ARMORY_BOUNDS: { minX: -10.0, maxX: 10.0, minZ: -8.0, maxZ: 7.0, height: 4.6 },
   ARMORY_INTERIOR: { minX: -9.55, maxX: 9.55, minZ: -7.55, maxZ: 6.55 },
+  // Room A: Powder Magazine (West, 14m × 12m × 4.6m tall)
+  ROOM_A_BOUNDS: { minX: -24.0, maxX: -10.0, minZ: -6.0, maxZ: 6.0, height: 4.6 },
+  ROOM_A_INTERIOR: { minX: -23.55, maxX: -10.0, minZ: -5.55, maxZ: 5.55 },
+  // Room B: Harbor Morgue (East, 14m × 12m × 4.6m tall)
+  ROOM_B_BOUNDS: { minX: 10.0, maxX: 24.0, minZ: -6.0, maxZ: 6.0, height: 4.6 },
+  ROOM_B_INTERIOR: { minX: 10.0, maxX: 23.55, minZ: -5.55, maxZ: 5.55 },
+
   ARMORY_DOORS: [
-    { id: 0, label: 'South' as const, x: 0, z: 6.775, axis: 'x' as const, cost: 750 },
+    {
+      id: 0,
+      label: 'West' as const,
+      x: -9.775,
+      z: 3.0,
+      axis: 'z' as const,
+      cost: 750,
+      targetRoom: 'powder_magazine' as const,
+      targetRoomName: 'Powder Magazine',
+    },
+    {
+      id: 1,
+      label: 'East' as const,
+      x: 9.775,
+      z: -0.5,
+      axis: 'z' as const,
+      cost: 750,
+      targetRoom: 'harbor_morgue' as const,
+      targetRoomName: 'Harbor Morgue',
+    },
   ],
   ARMORY_WINDOWS: [
-    { id: 0, label: 'East' as const, x: 9.775, z: -0.5, axis: 'z' as const },
-    { id: 1, label: 'North' as const, x: 0, z: -7.775, axis: 'x' as const },
+    { id: 0, label: 'South' as const, room: 'armory' as const, x: 0, z: 6.775, axis: 'x' as const, exteriorDir: 1 as const },
+    { id: 1, label: 'North' as const, room: 'armory' as const, x: 0, z: -7.775, axis: 'x' as const, exteriorDir: -1 as const },
+    { id: 2, label: 'West' as const, room: 'powder_magazine' as const, x: -23.775, z: 0, axis: 'z' as const, exteriorDir: -1 as const },
+    { id: 3, label: 'North' as const, room: 'powder_magazine' as const, x: -17.0, z: -5.775, axis: 'x' as const, exteriorDir: -1 as const },
+    { id: 4, label: 'East' as const, room: 'harbor_morgue' as const, x: 23.775, z: 0, axis: 'z' as const, exteriorDir: 1 as const },
+    { id: 5, label: 'South' as const, room: 'harbor_morgue' as const, x: 17.0, z: 5.775, axis: 'x' as const, exteriorDir: 1 as const },
   ],
   ARMORY_MYSTERY_BOX_POS: { x: -8.7, y: 1.0, z: -0.5 },
   ARMORY_GRENADE_STATION_POS: { x: 8.7, y: 0.95, z: 3.4 },
@@ -162,19 +195,19 @@ export const CONFIG = {
   ARMORY_MERC_KIOSK_POS: { x: 4.2, y: 0.95, z: -5.6 },
   ARMORY_RIOT_KIOSK_POS: { x: 1.85, y: 1.15, z: 7.12 },
 
-  // Playable bounds (expanded West/North/South so generous 3.5m–6m kiting lanes surround the 20m×15m Armory)
-  COURTYARD_BOUNDS: { minX: -22.5, maxX: 17.5, minZ: -22.5, maxZ: 22.5 },
-  PIER_BOUNDS: { minX: 17.5, maxX: 35.5, minZ: -6.5, maxZ: 6.5 },
+  // Playable bounds (expanded East/West to cleanly enclose Armory + Room A + Room B + outer spawn lanes)
+  COURTYARD_BOUNDS: { minX: -28.0, maxX: 28.0, minZ: -22.5, maxZ: 22.5 },
+  PIER_BOUNDS: { minX: 28.0, maxX: 46.0, minZ: -6.5, maxZ: 6.5 },
   PIER_GATEWAY_Z: { minZ: -3.2, maxZ: 3.2 },
 
-  // Spawn in open South courtyard facing North (-Z, yaw = 0) toward South Armory Door
-  PLAYER_SPAWN: { x: 0, z: 13.8, yaw: 0 },
+  // Spawn inside Armory with clean sightlines to Quick Revive, Armory stations, and West/East exit doors
+  PLAYER_SPAWN: { x: 0, z: 1.5, yaw: 0 },
 
   // Colors & Atmosphere
   COLORS: {
     SKY_FOG: 0x09131e,
-    HEMI_SKY: 0x4b7096,
-    HEMI_GROUND: 0x181c22,
+    HEMI_SKY: 0x8ab4de,
+    HEMI_GROUND: 0x556270,
     MOON_LIGHT: 0xcfe2ff,
     SEA_WATER: 0x081a28,
     COBBLE: 0x2c333b,
@@ -212,18 +245,27 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
   },
 
   // === Expanded Armory Hub (20m × 15m × 4.6m tall, x: -10..10, z: -8..7) ===
-  // West wall (solid behind Ammo Box, Rifle Rack & Mystery Box; firing window at SW end)
+  // West wall North segment (solid behind Ammo Box, Rifle Rack & Mystery Box; north of West Door z: 2.0..4.0)
   {
-    id: 'armory_wall_w',
+    id: 'armory_wall_wn',
     minX: -10.0,
     maxX: -9.55,
     minZ: -8.0,
+    maxZ: 2.0,
+    height: 4.6,
+    kind: 'armory',
+  },
+  // West wall South segment (south of West Door z: 2.0..4.0)
+  {
+    id: 'armory_wall_ws',
+    minX: -10.0,
+    maxX: -9.55,
+    minZ: 4.0,
     maxZ: 7.0,
     height: 4.6,
     kind: 'armory',
-    windowCutout: { axis: 'z', minSpan: 2.0, maxSpan: 5.0, sillY: 1.15, lintelY: 2.35 },
   },
-  // East wall North segment (solid behind Shotgun & Sniper racks, north of East Window z: -1.5..0.5)
+  // East wall North segment (solid behind Shotgun & Sniper racks, north of East Door z: -1.5..0.5)
   {
     id: 'armory_wall_en',
     minX: 9.55,
@@ -233,7 +275,7 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     height: 4.6,
     kind: 'armory',
   },
-  // East wall South segment (solid behind Grenade/Claymore Station, south of East Window)
+  // East wall South segment (solid behind Grenade/Claymore Station, south of East Door z: -1.5..0.5)
   {
     id: 'armory_wall_es',
     minX: 9.55,
@@ -243,7 +285,7 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     height: 4.6,
     kind: 'armory',
   },
-  // South wall flanking South Door (x: -1.0..1.0)
+  // South wall flanking South Boarded Window (x: -1.0..1.0)
   {
     id: 'armory_wall_sw',
     minX: -9.55,
@@ -264,7 +306,7 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     kind: 'armory',
     windowCutout: { axis: 'x', minSpan: 2.8, maxSpan: 7.2, sillY: 1.15, lintelY: 2.35 },
   },
-  // North wall flanking North Window (x: -1.0..1.0)
+  // North wall flanking North Boarded Window (x: -1.0..1.0); solid behind Quick Revive at x = -4.2
   {
     id: 'armory_wall_nw',
     minX: -9.55,
@@ -273,7 +315,7 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     maxZ: -7.55,
     height: 4.6,
     kind: 'armory',
-    windowCutout: { axis: 'x', minSpan: -6.8, maxSpan: -2.6, sillY: 1.15, lintelY: 2.35 },
+    windowCutout: { axis: 'x', minSpan: -7.6, maxSpan: -5.4, sillY: 1.15, lintelY: 2.35 },
   },
   {
     id: 'armory_wall_ne',
@@ -323,31 +365,172 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     kind: 'armory',
   },
 
-  // Wall-Buy display crate stack (west-south lane)
+  // === Room A: Powder Magazine (West, 14m × 12m × 4.6m tall, x: -24..-10, z: -6..6) ===
+  // West exterior wall flanking West Boarded Window (z: -1.0..1.0)
+  {
+    id: 'room_a_wall_wn',
+    minX: -24.0,
+    maxX: -23.55,
+    minZ: -6.0,
+    maxZ: -1.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x5d4c3c,
+  },
+  {
+    id: 'room_a_wall_ws',
+    minX: -24.0,
+    maxX: -23.55,
+    minZ: 1.0,
+    maxZ: 6.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x5d4c3c,
+  },
+  // North exterior wall flanking North Boarded Window (x: -18.0..-16.0)
+  {
+    id: 'room_a_wall_nw',
+    minX: -23.55,
+    maxX: -18.0,
+    minZ: -6.0,
+    maxZ: -5.55,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x5d4c3c,
+  },
+  {
+    id: 'room_a_wall_ne',
+    minX: -16.0,
+    maxX: -10.0,
+    minZ: -6.0,
+    maxZ: -5.55,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x5d4c3c,
+  },
+  // South solid wall (mounts SMG Wall-Buy slot at x = -17.0, z = 5.35)
+  {
+    id: 'room_a_wall_s',
+    minX: -23.55,
+    maxX: -10.0,
+    minZ: 5.55,
+    maxZ: 6.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x5d4c3c,
+  },
+  // Central Powder Magazine barrel cover stack (generous 3.5m+ kiting loop around all 4 sides)
+  {
+    id: 'room_a_barrel_stack',
+    minX: -18.2,
+    maxX: -15.8,
+    minZ: -1.1,
+    maxZ: 1.1,
+    height: 1.55,
+    kind: 'crate',
+  },
+
+  // === Room B: Harbor Morgue (East, 14m × 12m × 4.6m tall, x: 10..24, z: -6..6) ===
+  // East exterior wall flanking East Boarded Window (z: -1.0..1.0)
+  {
+    id: 'room_b_wall_en',
+    minX: 23.55,
+    maxX: 24.0,
+    minZ: -6.0,
+    maxZ: -1.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x3e5263,
+  },
+  {
+    id: 'room_b_wall_es',
+    minX: 23.55,
+    maxX: 24.0,
+    minZ: 1.0,
+    maxZ: 6.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x3e5263,
+  },
+  // North solid vault wall (mounts Shotgun Wall-Buy slot at x = 17.0, z = -5.35)
+  {
+    id: 'room_b_wall_n',
+    minX: 10.0,
+    maxX: 23.55,
+    minZ: -6.0,
+    maxZ: -5.55,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x3e5263,
+  },
+  // South exterior wall flanking South Boarded Window (x: 16.0..18.0)
+  {
+    id: 'room_b_wall_sw',
+    minX: 10.0,
+    maxX: 16.0,
+    minZ: 5.55,
+    maxZ: 6.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x3e5263,
+  },
+  {
+    id: 'room_b_wall_se',
+    minX: 18.0,
+    maxX: 23.55,
+    minZ: 5.55,
+    maxZ: 6.0,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x3e5263,
+  },
+  // 2 clean coastal stone vault pillars forming a smooth figure-8 kiting loop
+  {
+    id: 'room_b_pillar_w',
+    minX: 13.8,
+    maxX: 15.2,
+    minZ: -1.2,
+    maxZ: 0.2,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x455c6e,
+  },
+  {
+    id: 'room_b_pillar_e',
+    minX: 18.8,
+    maxX: 20.2,
+    minZ: -0.2,
+    maxZ: 1.2,
+    height: 4.6,
+    kind: 'armory',
+    color: 0x455c6e,
+  },
+
+  // Outer courtyard crate cover (kept clear of Room A south wall)
   {
     id: 'crates_wallbuy',
     minX: -18.0,
     maxX: -15.0,
-    minZ: 6.2,
-    maxZ: 8.8,
+    minZ: 10.2,
+    maxZ: 12.8,
     height: 2.1,
     kind: 'crate',
   },
   // South-West harbor barrels/crates
   {
     id: 'crates_sw',
-    minX: -18.2,
-    maxX: -15.0,
-    minZ: 14.2,
-    maxZ: 17.0,
+    minX: -22.2,
+    maxX: -19.0,
+    minZ: 14.5,
+    maxZ: 17.3,
     height: 1.6,
     kind: 'crate',
   },
-  // East sea-wall north of pier gate
+  // East sea-wall north of pier gate (clear of Room B east wall at x = 24.0)
   {
     id: 'seawall_east_n',
-    minX: 17.5,
-    maxX: 18.6,
+    minX: 28.0,
+    maxX: 29.1,
     minZ: -22.8,
     maxZ: -3.2,
     height: 1.8,
@@ -356,8 +539,8 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
   // East sea-wall south of pier gate
   {
     id: 'seawall_east_s',
-    minX: 17.5,
-    maxX: 18.6,
+    minX: 28.0,
+    maxX: 29.1,
     minZ: 3.2,
     maxZ: 22.8,
     height: 1.8,
@@ -366,29 +549,21 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
   // Buyable Debris Gate blocking the Pier opening
   {
     id: 'pier_debris_gate',
-    minX: 17.3,
-    maxX: 18.8,
+    minX: 27.8,
+    maxX: 29.3,
     minZ: -3.2,
     maxZ: 3.2,
     height: 2.4,
     kind: 'debris',
     blocksUntilPierUnlocked: true,
   },
-  // Iron Kraken Rum Perk Machine (North-East courtyard lane, 3.4m clear of East Armory wall)
-  {
-    id: 'perk_iron_kraken',
-    minX: 13.4,
-    maxX: 14.6,
-    minZ: -2.6,
-    maxZ: -1.4,
-    height: 2.35,
-    kind: 'perk',
-  },
+  // 5 Modular Cursed-Rum Perk Machines (generated from src/game/perks.ts registry)
+  ...createPerkObstacles(),
   // Pier extension cover crate (reachable once pier unlocks)
   {
     id: 'crates_pier',
-    minX: 25.5,
-    maxX: 28.5,
+    minX: 36.0,
+    maxX: 39.0,
     minZ: -1.8,
     maxZ: 1.8,
     height: 1.9,
@@ -404,13 +579,14 @@ export interface SpawnPoint {
 }
 
 export const ROMBIE_SPAWN_POINTS: SpawnPoint[] = [
-  { x: -20.2, z: -20.2 },
+  { x: -25.5, z: -20.2 },
   { x: 0.0, z: -20.5 },
-  { x: 15.5, z: -20.2 },
-  { x: -20.5, z: 0.0 },
-  { x: -20.2, z: 20.2 },
+  { x: 24.0, z: -20.2 },
+  { x: -26.5, z: 0.0 },
+  { x: 26.5, z: 0.0 },
+  { x: -25.5, z: 20.2 },
   { x: 0.0, z: 20.5 },
-  { x: 15.0, z: 20.0 },
-  { x: 33.5, z: -4.2, requiresPier: true },
-  { x: 33.5, z: 4.2, requiresPier: true },
+  { x: 24.0, z: 20.0 },
+  { x: 43.5, z: -4.2, requiresPier: true },
+  { x: 43.5, z: 4.2, requiresPier: true },
 ];

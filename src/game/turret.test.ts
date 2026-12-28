@@ -84,20 +84,20 @@ test('Turret selects front-cone targets, prioritizes barrier attackers, and igno
 test('Turret LOS never shoots through solid Armory walls or closed doors', () => {
   const scene = new THREE.Scene();
   const sys = new BarricadeSystem(scene);
-  // Placed outside South Armory door at z = 9.0 facing -Z toward Armory (door is at z = 6.775)
-  const bar = sys.spawnAt(0, 9.0, 0);
+  const doors = createInitialArmoryDoors();
+  const westDoor = doors[0];
+  // Placed inside Armory at x = -7.2 facing West (-X, yaw = Math.PI / 2) toward West Door (x = -9.775, z = 3.0)
+  const bar = sys.spawnAt(-7.2, westDoor.z, Math.PI / 2);
   assert.ok(bar);
 
-  const doors = createInitialArmoryDoors();
-  const southDoor = doors[0];
-  const zombieBehindDoor = [makeRombie(0, 0, 3.5)];
+  const zombieBehindDoor = [makeRombie(0, -13.0, westDoor.z)];
 
   // Closed door blocks turret LOS
   const blocked = selectTurretTarget(0, bar, zombieBehindDoor, false, doors);
   assert.equal(blocked.targetIndex, -1);
 
   // Opening door grants clear LOS
-  southDoor.isOpen = true;
+  westDoor.isOpen = true;
   const openSel = selectTurretTarget(0, bar, zombieBehindDoor, false, doors);
   assert.equal(openSel.targetIndex, 0);
 

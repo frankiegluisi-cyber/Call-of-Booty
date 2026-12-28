@@ -5,7 +5,7 @@ import {
   ArmoryDoorState,
   ArmoryWindowState,
   computeArmorySteerTarget,
-  isInsideArmory,
+  getRoomZone,
 } from './armory';
 import { BarricadeInstance, BarricadeSystem } from './barricades';
 import { ObjectPools, RombieEntity } from './pools';
@@ -83,13 +83,14 @@ export function isValidUnstuckSpot(
   const pdz = cz - playerZ;
   if (pdx * pdx + pdz * pdz < ROMBIE_AI_CONFIG.unstuckPlayerClearanceSq) return false;
 
-  // Keep relocated zombies outside the fortified Armory envelope so they never warp inside locked rooms
+  // Keep relocated zombies outside Armory + Room A + Room B envelopes so they never warp inside locked rooms
   const ab = CONFIG.ARMORY_BOUNDS;
+  const ra = CONFIG.ROOM_A_BOUNDS;
+  const rb = CONFIG.ROOM_B_BOUNDS;
   if (
-    cx >= ab.minX - 0.75 &&
-    cx <= ab.maxX + 0.75 &&
-    cz >= ab.minZ - 0.75 &&
-    cz <= ab.maxZ + 0.75
+    (cx >= ab.minX - 0.75 && cx <= ab.maxX + 0.75 && cz >= ab.minZ - 0.75 && cz <= ab.maxZ + 0.75) ||
+    (cx >= ra.minX - 0.75 && cx <= ra.maxX + 0.75 && cz >= ra.minZ - 0.75 && cz <= ra.maxZ + 0.75) ||
+    (cx >= rb.minX - 0.75 && cx <= rb.maxX + 0.75 && cz >= rb.minZ - 0.75 && cz <= rb.maxZ + 0.75)
   ) {
     return false;
   }
@@ -657,7 +658,7 @@ export class RombieAI {
 
       const targetX = activeRiotTarget ? activeRiotTarget.x : playerX;
       const targetZ = activeRiotTarget ? activeRiotTarget.z : playerZ;
-      const targetInArmory = isInsideArmory(targetX, targetZ);
+      const targetZone = getRoomZone(targetX, targetZ);
 
       const toTargetX = targetX - r.x;
       const toTargetZ = targetZ - r.z;
@@ -669,9 +670,9 @@ export class RombieAI {
         ROMBIE_AI_CONFIG.radius
       );
 
-      const rombieInArmory = isInsideArmory(r.x, r.z);
+      const rombieZone = getRoomZone(r.x, r.z);
       const approachingWinIdx =
-        !rombieInArmory && targetInArmory
+        rombieZone === 'exterior' && targetZone !== 'exterior'
           ? armory.findApproachingWindow(r.x, r.z, ROMBIE_AI_CONFIG.radius)
           : -1;
 
@@ -782,7 +783,7 @@ export class RombieAI {
           r.targetBarricadeIndex = -1;
           r.targetDoorIndex = -1;
           r.targetWindowIndex = -1;
-          if (prevWinIdx >= 0 && !rombieInArmory && targetInArmory) {
+          if (prevWinIdx >= 0 && rombieZone === 'exterior' && targetZone !== 'exterior') {
             const win = armory.windows[prevWinIdx];
             if (win && win.boardsRemaining === 0) {
               beginRombieWindowVault(r, win);
@@ -825,7 +826,7 @@ export class RombieAI {
         continue;
       }
 
-      // 2.25. Check if approaching an exterior Armory boarded window (exterior zombies never attack Armory doors)
+      // 2.25. Check if approaching an exterior Armory/Room boarded window (exterior zombies never attack doors)
       if (approachingWinIdx >= 0) {
         r.stuckTimer = 0;
         r.unstuckCheckAccum = 0;
@@ -878,8 +879,8 @@ export class RombieAI {
         continue;
       }
 
-      // 3. Check melee trigger against Riot Shield NPC or Player (exterior zombies never attack across Armory doorways or walls)
-      const doorSepBlocked = targetInArmory !== rombieInArmory;
+      // 3. Check melee trigger against Riot Shield NPC or Player (never melee across closed room walls)
+      const doorSepBlocked = targetZone !== rombieZone;
 
       if (activeRiotTarget) {
         if (
@@ -924,19 +925,20 @@ export class RombieAI {
         continue;
       }
 
-      // 4. Steer toward target (Riot NPC or Player, routing cleanly through Pier gate or Armory doorways)
+      // 4. Steer toward target (Riot NPC or Player, routing cleanly through Pier gate or Armory/Room doorways)
       let goalX = targetX;
       let goalZ = targetZ;
-      if (!pierUnlocked && r.x > 17.5) {
-        goalX = 16.5;
+      const pierEdgeX = CONFIG.COURTYARD_BOUNDS.maxX;
+      if (!pierUnlocked && r.x > pierEdgeX) {
+        goalX = pierEdgeX - 1.0;
         goalZ = 0;
       } else if (
         pierUnlocked &&
-        ((targetX > 18.2 && r.x < 17.5) || (targetX < 17.5 && r.x > 18.2))
+        ((targetX > pierEdgeX + 0.7 && r.x < pierEdgeX) || (targetX < pierEdgeX && r.x > pierEdgeX + 0.7))
       ) {
-        goalX = 18.0;
+        goalX = pierEdgeX + 0.5;
         goalZ = Math.max(-2.2, Math.min(2.2, targetZ));
-      } else if (targetInArmory !== rombieInArmory) {
+      } else if (targetZone !== rombieZone) {
         computeArmorySteerTarget(
           r.x,
           r.z,

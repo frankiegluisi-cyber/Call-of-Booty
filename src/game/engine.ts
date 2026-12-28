@@ -17,6 +17,13 @@ import {
   stepHoldBreath,
 } from './weapons';
 import {
+  findNearestPerk,
+  isPerkOwned,
+  PERK_SPECS,
+  PerkId,
+  tryBuyPerk,
+} from './perks';
+import {
   applyDamageToPlayer,
   ArmoryWeaponId,
   awardDoubloons,
@@ -47,7 +54,6 @@ import {
   tryBuyArmoryWeapon,
   tryBuyClaymorePack,
   tryBuyGrenadePack,
-  tryBuyIronKraken,
   tryBuySmgOrAmmo,
   tryCancelWeaponReload,
   tryConsumeClaymore,
@@ -440,7 +446,7 @@ export class GameEngine {
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.shadowMap.enabled = false;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -451,7 +457,7 @@ export class GameEngine {
     // 2. Scene, Camera & FogExp2 (zero PMREM overhead)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(CONFIG.COLORS.SKY_FOG);
-    this.scene.fog = new THREE.FogExp2(CONFIG.COLORS.SKY_FOG, 0.022);
+    this.scene.fog = new THREE.FogExp2(CONFIG.COLORS.SKY_FOG, 0.015);
 
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(CONFIG.FOV_HIP, aspect, 0.04, 180);
@@ -460,9 +466,9 @@ export class GameEngine {
 
     // 3. Strictly 2 Lights (HemisphereLight + 1 DirectionalLight, NO shadow maps)
     const hemiLight = new THREE.HemisphereLight(
-      0x8ab4de,
-      0x404a57,
-      1.55
+      CONFIG.COLORS.HEMI_SKY,
+      CONFIG.COLORS.HEMI_GROUND,
+      1.95
     );
     this.scene.add(hemiLight);
 
@@ -1949,6 +1955,7 @@ export class GameEngine {
     doorIndex?: number;
     windowIndex?: number;
     weaponId?: ArmoryWeaponId;
+    perkId?: PerkId;
   } {
     if (this.state.phase !== 'playing') {
       return { prompt: null, itemName: null, cost: null, affordable: false, kind: null };
@@ -1977,6 +1984,7 @@ export class GameEngine {
       doorIndex?: number;
       windowIndex?: number;
       weaponId?: ArmoryWeaponId;
+      perkId?: PerkId;
     } = { prompt: null, itemName: null, cost: null, affordable: false, kind: null };
 
     const wallRangeSq = CONFIG.INTERACT_RANGE * CONFIG.INTERACT_RANGE;
@@ -2016,26 +2024,28 @@ export class GameEngine {
       }
     }
 
-    const dxPerk = this.playerX - CONFIG.PERK_JUGG_POS.x;
-    const dzPerk = this.playerZ - CONFIG.PERK_JUGG_POS.z;
-    const perkDistSq = dxPerk * dxPerk + dzPerk * dzPerk;
-    if (perkDistSq <= wallRangeSq && perkDistSq < bestDistSq) {
-      bestDistSq = perkDistSq;
-      if (!this.state.hasIronKraken) {
+    // Modular 5-Perk-Machine Registry (src/game/perks.ts)
+    const perkMatch = findNearestPerk(this.playerX, this.playerZ, CONFIG.INTERACT_RANGE);
+    if (perkMatch && perkMatch.distSq < bestDistSq) {
+      bestDistSq = perkMatch.distSq;
+      const spec = perkMatch.spec;
+      if (!isPerkOwned(this.state, spec.id)) {
         best = {
-          prompt: `[F] Drink Iron Kraken Rum (${CONFIG.PERK_JUGG_MAX_HP} HP) — ${CONFIG.PERK_JUGG_COST} Doubloons`,
-          itemName: 'Iron Kraken',
-          cost: CONFIG.PERK_JUGG_COST,
-          affordable: this.state.doubloons >= CONFIG.PERK_JUGG_COST,
+          prompt: `[F] Drink ${spec.name} (${spec.shortLabel}) — ${spec.cost.toLocaleString()} Doubloons`,
+          itemName: spec.name,
+          cost: spec.cost,
+          affordable: this.state.doubloons >= spec.cost,
           kind: 'perk',
+          perkId: spec.id,
         };
       } else {
         best = {
-          prompt: `Iron Kraken Rum Active (${CONFIG.PERK_JUGG_MAX_HP} Max HP)`,
-          itemName: 'Iron Kraken',
+          prompt: `${spec.name} Active (${spec.effectSummary})`,
+          itemName: spec.name,
           cost: null,
           affordable: true,
           kind: 'perk',
+          perkId: spec.id,
         };
       }
     }
@@ -2057,14 +2067,15 @@ export class GameEngine {
       }
     }
 
-    // Buyable & Toggleable Armory Doors (750 Doubloons initial unlock, then toggle open/closed via E / F)
+    // Buyable & Toggleable Armory Exit Doors (750 Doubloons initial unlock -> West: Powder Magazine, East: Harbor Morgue)
     const doorMatch = this.armory.findNearestInteractableDoor(this.playerX, this.playerZ);
     if (doorMatch && doorMatch.distSq < bestDistSq) {
       bestDistSq = doorMatch.distSq;
       const door = this.armory.doors[doorMatch.index];
+      const destLabel = door.targetRoomName ? ` to ${door.targetRoomName}` : '';
       if (!door.unlocked) {
         best = {
-          prompt: `Press E — Open Armory Door (${door.cost} Doubloons)`,
+          prompt: `Press E — Open ${door.label} Door${destLabel} (${door.cost} Doubloons)`,
           itemName: `${door.label} Door`,
           cost: door.cost,
           affordable: this.state.doubloons >= door.cost,
@@ -2073,7 +2084,7 @@ export class GameEngine {
         };
       } else if (door.broken) {
         best = {
-          prompt: `${door.label} Armory Door Broken — Auto-Repairing`,
+          prompt: `${door.label} Door Broken — Auto-Repairing`,
           itemName: 'Repairing',
           cost: null,
           affordable: false,
@@ -2082,7 +2093,7 @@ export class GameEngine {
         };
       } else if (door.isOpen) {
         best = {
-          prompt: `Press E — Close Armory Door`,
+          prompt: `Press E — Close ${door.label} Door`,
           itemName: `Close ${door.label} Door`,
           cost: null,
           affordable: true,
@@ -2091,7 +2102,7 @@ export class GameEngine {
         };
       } else {
         best = {
-          prompt: `Press E — Open Armory Door`,
+          prompt: `Press E — Open ${door.label} Door${destLabel}`,
           itemName: `Open ${door.label} Door`,
           cost: null,
           affordable: true,
@@ -2123,6 +2134,7 @@ export class GameEngine {
     }> = [
       { weaponId: 'rifle', pos: CONFIG.ARMORY_RIFLE_POS, cost: CONFIG.RIFLE_BUY_COST },
       { weaponId: 'shotgun', pos: CONFIG.ARMORY_SHOTGUN_POS, cost: CONFIG.SHOTGUN_BUY_COST },
+      { weaponId: 'shotgun', pos: CONFIG.ROOM_B_SHOTGUN_POS, cost: CONFIG.SHOTGUN_BUY_COST },
       { weaponId: 'sniper', pos: CONFIG.ARMORY_SNIPER_POS, cost: CONFIG.SNIPER_BUY_COST },
     ];
     for (let i = 0; i < armoryStations.length; i++) {
@@ -2438,26 +2450,31 @@ export class GameEngine {
         this.switchToWeaponVisual('smg');
         this.audio.playPurchase();
         this.pools.spawnSparks(
-          CONFIG.WALL_BUY_POS.x + 1.0,
+          CONFIG.WALL_BUY_POS.x,
           1.4,
           CONFIG.WALL_BUY_POS.z,
           10,
           CONFIG.COLORS.CURSED_EMERALD
         );
         this.pushHudSnapshot();
+      } else if (res === 'insufficient') {
+        this.audio.playDeny();
       }
-    } else if (ctx.kind === 'perk') {
-      const res = tryBuyIronKraken(this.state);
+    } else if (ctx.kind === 'perk' && ctx.perkId) {
+      const res = tryBuyPerk(this.state, ctx.perkId);
       if (res === 'bought') {
+        const spec = PERK_SPECS[ctx.perkId];
         this.audio.playPerkPurchase();
         this.pools.spawnSparks(
-          CONFIG.PERK_JUGG_POS.x,
+          spec.position.x,
           1.5,
-          CONFIG.PERK_JUGG_POS.z,
+          spec.position.z,
           16,
-          0xff4d5a
+          spec.color
         );
         this.pushHudSnapshot();
+      } else if (res === 'insufficient') {
+        this.audio.playDeny();
       }
     } else if (ctx.kind === 'gate') {
       const res = tryUnlockPier(this.state);
@@ -3434,8 +3451,8 @@ export class GameEngine {
     // Ambient world animation (water shimmer, lantern flicker, galleon bob, perk beacon spin)
     this.arena.waterMesh.position.y = -0.75 + Math.sin(this.elapsedTime * 1.1) * 0.06;
     this.arena.galleonGroup.rotation.z = Math.sin(this.elapsedTime * 0.8) * 0.025;
-    if (this.arena.perkBeacon) {
-      this.arena.perkBeacon.rotation.y = this.elapsedTime * 1.4;
+    for (let i = 0; i < this.arena.perkBeacons.length; i++) {
+      this.arena.perkBeacons[i].rotation.y = this.elapsedTime * 1.4 + i * 0.7;
     }
     for (let i = 0; i < this.arena.lanternFlames.length; i++) {
       const s = 0.9 + Math.sin(this.elapsedTime * 8 + i * 1.7) * 0.14;

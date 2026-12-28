@@ -117,11 +117,12 @@ test('Zombies rip 6 window boards at WINDOW_BOARD_RIP_S cadence, vault through 0
   const barricades = new BarricadeSystem(scene, 6);
   const ai = new RombieAI();
 
-  const eastWin = armory.windows[0];
-  assert.equal(eastWin.label, 'East');
-  assert.equal(eastWin.boardsRemaining, 6);
+  const southWin = armory.windows[0];
+  assert.equal(southWin.label, 'South');
+  assert.equal(southWin.room, 'armory');
+  assert.equal(southWin.boardsRemaining, 6);
 
-  const { entity: r, hitbox } = makeTestRombie(0, eastWin.exteriorX, eastWin.exteriorZ);
+  const { entity: r, hitbox } = makeTestRombie(0, southWin.exteriorX, southWin.exteriorZ);
   const mockPools = {
     rombies: [r],
     hitboxTargets: [hitbox],
@@ -133,9 +134,9 @@ test('Zombies rip 6 window boards at WINDOW_BOARD_RIP_S cadence, vault through 0
     },
   } as unknown as ObjectPools;
 
-  // Player inside Armory center; zombie starts at exterior East window node
+  // Player inside Armory center; zombie starts at exterior South window node
   const playerX = 0;
-  const playerZ = -0.5;
+  const playerZ = 1.5;
 
   let rippedCallbacks = 0;
   const callbacks = {
@@ -152,7 +153,7 @@ test('Zombies rip 6 window boards at WINDOW_BOARD_RIP_S cadence, vault through 0
   for (let step = 0; step < Math.round(5.5 / dt); step++) {
     ai.update(dt, mockPools, playerX, playerZ, false, step * dt, barricades, armory, callbacks);
   }
-  assert.ok(eastWin.boardsRemaining >= 1 && eastWin.boardsRemaining <= 2);
+  assert.ok(southWin.boardsRemaining >= 1 && southWin.boardsRemaining <= 2);
   assert.ok(rippedCallbacks >= 4);
   assert.equal(r.isVaultingWindow, false);
   assert.equal(isInsideArmory(r.x, r.z), false);
@@ -181,24 +182,25 @@ test('Zombies rip 6 window boards at WINDOW_BOARD_RIP_S cadence, vault through 0
     if (!r.isVaultingWindow && isInsideArmory(r.x, r.z)) break;
   }
 
-  assert.equal(eastWin.boardsRemaining, 0);
+  assert.equal(southWin.boardsRemaining, 0);
   assert.equal(midVaultTested, true);
   assert.equal(r.isVaultingWindow, false);
   assert.equal(isInsideArmory(r.x, r.z), true);
 
   // Bullets shoot freely through the window opening whether 6 boards or 0 boards remain
   const winBlockDist = raycastArmoryWindows(
-    new THREE.Vector3(5.0, 1.45, -0.5),
-    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 1.45, 2.0),
+    new THREE.Vector3(0, 0, 1),
     20,
     armory.windows
   );
   assert.equal(winBlockDist, 20);
 
-  // Armory reset restores 6/6 boards cleanly
+  // Armory reset restores 6/6 boards cleanly across all 6 windows
   armory.reset();
-  assert.equal(armory.windows[0].boardsRemaining, 6);
-  assert.equal(armory.windows[1].boardsRemaining, 6);
+  for (const w of armory.windows) {
+    assert.equal(w.boardsRemaining, 6);
+  }
 });
 
 test('Player Hold-E window repair restores boards at 0.65s cadence, caps at 6/6, pays +10 up to wave cap, and pauses on release/sprint', () => {
@@ -386,19 +388,22 @@ test('Mercenary prioritizes shooting inside/near/LOS threats first and only repa
   assert.equal(windows[0].boardsRemaining, boardsBeforeCombat);
 });
 
-test('RombieAI never targets, stops at, or bashes South Armory door (locked, closed, or open) and routes to windows', () => {
+test('RombieAI never targets or bashes locked Armory doors and routes cleanly through unlocked room doors or exterior windows', () => {
   const scene = new THREE.Scene();
   const armory = new ArmoryDoorSystem(scene);
   const barricades = new BarricadeSystem(scene, 6);
   const ai = new RombieAI();
 
-  const southDoor = armory.doors[0];
-  const { entity: rLocked, hitbox: hLocked } = makeTestRombie(0, 0.2, southDoor.z + 0.8);
-  const { entity: rOpen, hitbox: hOpen } = makeTestRombie(1, -0.2, southDoor.z + 0.8);
+  const westDoor = armory.doors[0];
+  const eastDoor = armory.doors[1];
+  // Zombie inside Room A facing locked West door while player stands inside Armory
+  const { entity: rWest, hitbox: hWest } = makeTestRombie(0, westDoor.x - 1.2, westDoor.z);
+  // Zombie outside in South-West courtyard targeting player inside Armory (routes to Armory windows)
+  const { entity: rExt, hitbox: hExt } = makeTestRombie(1, -14.0, 9.5);
 
   const mockPools = {
-    rombies: [rLocked, rOpen],
-    hitboxTargets: [hLocked, hOpen],
+    rombies: [rWest, rExt],
+    hitboxTargets: [hWest, hExt],
     shadowInstanced: { instanceMatrix: { needsUpdate: false } },
     syncAllShadows: () => {},
     updateShadowInstance: () => {},
@@ -418,34 +423,27 @@ test('RombieAI never targets, stops at, or bashes South Armory door (locked, clo
     },
   };
 
-  // Run 2s with South door locked/closed -> 0 door hits, 0 door targeting, zombies steer outward away from South door
+  // Run 2s with West/East doors locked -> 0 door hits, 0 door targeting, 0 through-wall player hits
   const dt = 1 / 60;
   for (let step = 0; step < 120; step++) {
-    ai.update(dt, mockPools, 0, 2.0, false, step * dt, barricades, armory, callbacks);
-    assert.equal(rLocked.targetDoorIndex, -1);
-    assert.equal(rOpen.targetDoorIndex, -1);
+    ai.update(dt, mockPools, 0, 1.5, false, step * dt, barricades, armory, callbacks);
+    assert.equal(rWest.targetDoorIndex, -1);
+    assert.equal(rExt.targetDoorIndex, -1);
   }
   assert.equal(doorHits, 0);
   assert.equal(playerHits, 0);
-  assert.equal(southDoor.hp, southDoor.maxHp);
-  assert.ok(Math.abs(rLocked.x) > 1.5, `Expected rLocked to steer clear around corner, got x=${rLocked.x}`);
-  assert.ok(Math.abs(rOpen.x) > 1.5, `Expected rOpen to steer clear around corner, got x=${rOpen.x}`);
+  assert.equal(westDoor.hp, westDoor.maxHp);
+  assert.equal(eastDoor.hp, eastDoor.maxHp);
+  assert.equal(isInsideArmory(rWest.x, rWest.z), false);
 
-  // Unlock and open South door -> exterior zombies still route to East/North windows instead of South doorway
-  armory.doors[0].unlocked = true;
-  armory.doors[0].isOpen = true;
-  rLocked.x = 0.2;
-  rLocked.z = southDoor.z + 1.0;
-  rOpen.x = -0.2;
-  rOpen.z = southDoor.z + 1.0;
-  for (let step = 0; step < 90; step++) {
-    ai.update(dt, mockPools, 0, 2.0, false, 3 + step * dt, barricades, armory, callbacks);
-    assert.equal(rLocked.targetDoorIndex, -1);
-    assert.equal(rOpen.targetDoorIndex, -1);
+  // Unlock and open West door -> zombie inside Room A crosses cleanly into Armory to pursue player
+  westDoor.unlocked = true;
+  westDoor.isOpen = true;
+  for (let step = 0; step < 120; step++) {
+    ai.update(dt, mockPools, 0, 1.5, false, 3 + step * dt, barricades, armory, callbacks);
+    if (isInsideArmory(rWest.x, rWest.z)) break;
   }
   assert.equal(doorHits, 0);
-  assert.equal(playerHits, 0);
-  assert.equal(isInsideArmory(rLocked.x, rLocked.z), false);
-  assert.equal(isInsideArmory(rOpen.x, rOpen.z), false);
+  assert.equal(isInsideArmory(rWest.x, rWest.z), true);
 });
 

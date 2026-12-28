@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARENA_OBSTACLES, CONFIG, RombieArchetype, WeaponId } from './config';
+import { PERK_LIST, PerkSpec } from './perks';
 
 export interface RombieRig {
   root: THREE.Group;
@@ -208,6 +209,7 @@ export interface ArenaBuildResult {
   pierCoverGroup: THREE.Group;
   wallBuyIndicator: THREE.Mesh;
   perkBeacon: THREE.Mesh | null;
+  perkBeacons: THREE.Mesh[];
   mysteryBox: MysteryBoxVisual;
   collidableMeshes: THREE.Object3D[];
   waterMesh: THREE.Mesh;
@@ -354,7 +356,20 @@ export class AssetFactory {
   }
 
   private mergeAndTrack(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-    const merged = mergeGeometries(parts, false);
+    let hasNonIndexed = false;
+    for (let i = 0; i < parts.length; i++) {
+      if (!parts[i].index) {
+        hasNonIndexed = true;
+        break;
+      }
+    }
+    const normalized = hasNonIndexed
+      ? parts.map((p) => (p.index ? p.toNonIndexed() : p))
+      : parts;
+    const merged = mergeGeometries(normalized, false);
+    for (let i = 0; i < normalized.length; i++) {
+      if (normalized[i] !== parts[i]) normalized[i].dispose();
+    }
     for (let i = 0; i < parts.length; i++) {
       parts[i].dispose();
     }
@@ -466,9 +481,26 @@ export class AssetFactory {
     c.height = size;
     const ctx = c.getContext('2d')!;
     const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-    grad.addColorStop(0, 'rgba(255, 214, 138, 0.72)');
-    grad.addColorStop(0.45, 'rgba(255, 186, 92, 0.28)');
+    grad.addColorStop(0, 'rgba(255, 200, 117, 0.78)');
+    grad.addColorStop(0.45, 'rgba(255, 186, 92, 0.32)');
     grad.addColorStop(1, 'rgba(255, 166, 68, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = this.trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createCoolFloorGlowTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, 'rgba(108, 232, 255, 0.76)');
+    grad.addColorStop(0.45, 'rgba(84, 206, 235, 0.30)');
+    grad.addColorStop(1, 'rgba(64, 184, 215, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
     const tex = this.trackTex(new THREE.CanvasTexture(c));
@@ -501,29 +533,29 @@ export class AssetFactory {
     return tex;
   }
 
-  private createPerkSignTexture(): THREE.CanvasTexture {
+  private createPerkSignTexture(spec: PerkSpec): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 128;
     const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#24080d';
+    ctx.fillStyle = spec.bgCss;
     ctx.fillRect(0, 0, 256, 128);
     ctx.strokeStyle = '#d4a442';
     ctx.lineWidth = 6;
     ctx.strokeRect(8, 8, 240, 112);
 
-    ctx.fillStyle = '#ff6b6b';
-    ctx.font = 'bold 24px Georgia, serif';
+    ctx.fillStyle = spec.accentCss;
+    ctx.font = 'bold 22px Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('IRON KRAKEN RUM', 128, 46);
+    ctx.fillText(spec.name.toUpperCase(), 128, 44, 224);
 
     ctx.fillStyle = '#f4ead2';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('MAX HP -> 160', 128, 76);
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(spec.effectSummary, 128, 74, 224);
 
     ctx.fillStyle = '#f4be42';
     ctx.font = 'bold 20px monospace';
-    ctx.fillText('2,000 DOUBLOONS', 128, 104);
+    ctx.fillText(`${spec.cost.toLocaleString()} DOUBLOONS`, 128, 104, 224);
 
     const tex = this.trackTex(new THREE.CanvasTexture(c));
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -1591,7 +1623,7 @@ export class AssetFactory {
 
     const cobble = this.createCobbleTextures();
     const plank = this.createPlankTextures();
-    let perkBeacon: THREE.Mesh | null = null;
+    const perkBeacons: THREE.Mesh[] = [];
 
     // 1. Extended Moonlit Ocean Water (horizon continuity)
     const waterGeo = this.trackGeo(new THREE.PlaneGeometry(240, 240));
@@ -1606,8 +1638,8 @@ export class AssetFactory {
     waterMesh.position.y = -0.75;
     group.add(waterMesh);
 
-    // 2. Courtyard Cobblestone Slab (x: -23..18, z: -23..23, top at y = 0)
-    const floorGeo = this.trackGeo(new THREE.BoxGeometry(41, 0.8, 46));
+    // 2. Courtyard Cobblestone Slab (x: -28.5..28.5, z: -23..23, top at y = 0)
+    const floorGeo = this.trackGeo(new THREE.BoxGeometry(57, 0.8, 46));
     const floorMat = this.trackMat(
       new THREE.MeshLambertMaterial({
         color: 0xffffff,
@@ -1616,11 +1648,11 @@ export class AssetFactory {
       })
     );
     const courtyardFloor = new THREE.Mesh(floorGeo, floorMat);
-    courtyardFloor.position.set(-2.5, -0.4, 0);
+    courtyardFloor.position.set(0, -0.4, 0);
     group.add(courtyardFloor);
     collidableMeshes.push(courtyardFloor);
 
-    // 3. Pier Extension Deck (x: 17.5..36, z: -7..7, top at y = 0.02 to avoid Z-fighting)
+    // 3. Pier Extension Deck (x: 28.0..46.5, z: -7..7, top at y = 0.02 to avoid Z-fighting)
     const pierGeo = this.trackGeo(new THREE.BoxGeometry(19, 0.6, 14));
     const pierMat = this.trackMat(
       new THREE.MeshLambertMaterial({
@@ -1630,7 +1662,7 @@ export class AssetFactory {
       })
     );
     const pierDeck = new THREE.Mesh(pierGeo, pierMat);
-    pierDeck.position.set(27.0, -0.28, 0);
+    pierDeck.position.set(37.5, -0.28, 0);
     group.add(pierDeck);
     collidableMeshes.push(pierDeck);
 
@@ -1643,9 +1675,9 @@ export class AssetFactory {
     );
     const stoneWallParts: THREE.BufferGeometry[] = [];
     const perimeterWalls: [number, number, number, number, number, number][] = [
-      [-2.5, 1.35, -23.1, 42.2, 2.7, 1.2], // North seawall
-      [-2.5, 1.35, 23.1, 42.2, 2.7, 1.2],  // South seawall
-      [-23.1, 1.35, 0, 1.2, 2.7, 47.4],    // West dock wall
+      [0, 1.35, -23.1, 58.2, 2.7, 1.2],   // North seawall
+      [0, 1.35, 23.1, 58.2, 2.7, 1.2],    // South seawall
+      [-28.6, 1.35, 0, 1.2, 2.7, 47.4],   // West dock wall
     ];
     for (const [x, y, z, w, h, d] of perimeterWalls) {
       const g = new THREE.BoxGeometry(w, h, d);
@@ -1659,16 +1691,16 @@ export class AssetFactory {
       new THREE.MeshLambertMaterial({ color: 0x262e36, flatShading: true })
     );
     const rockCoords: [number, number, number, number][] = [
-      [-24, -0.4, -22, 1.8],
-      [-12, -0.5, -24, 1.4],
+      [-31, -0.4, -22, 1.8],
+      [-12, -0.5, -25, 1.4],
       [6, -0.4, -25, 2.0],
-      [21, -0.5, -18, 1.7],
-      [24, -0.4, 16, 1.9],
-      [-23, -0.5, 21, 1.6],
-      [-25, -0.4, 2, 2.1],
-      [8, -0.5, 24, 1.5],
-      [42, -0.5, -11, 2.2],
-      [41, -0.4, 12, 1.8],
+      [31, -0.5, -18, 1.7],
+      [32, -0.4, 16, 1.9],
+      [-30, -0.5, 21, 1.6],
+      [-31, -0.4, 2, 2.1],
+      [8, -0.5, 25, 1.5],
+      [51, -0.5, -11, 2.2],
+      [50, -0.4, 12, 1.8],
     ];
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCoords.length);
     const dummy = new THREE.Object3D();
@@ -1689,9 +1721,9 @@ export class AssetFactory {
       new THREE.MeshLambertMaterial({ color: 0x3b2a1d, flatShading: true })
     );
     const pilingPositions: [number, number][] = [
-      [19.5, -6.9], [24.5, -6.9], [29.5, -6.9], [34.5, -6.9],
-      [19.5, 6.9], [24.5, 6.9], [29.5, 6.9], [34.5, 6.9],
-      [36.2, -4.5], [36.2, 0], [36.2, 4.5],
+      [30.0, -6.9], [35.0, -6.9], [40.0, -6.9], [45.0, -6.9],
+      [30.0, 6.9], [35.0, 6.9], [40.0, 6.9], [45.0, 6.9],
+      [46.7, -4.5], [46.7, 0], [46.7, 4.5],
     ];
     const pilings = new THREE.InstancedMesh(pilingGeo, pilingMat, pilingPositions.length);
     pilingPositions.forEach(([x, z], idx) => {
@@ -1867,12 +1899,44 @@ export class AssetFactory {
             }
           }
         } else {
-          // Solid fortified stone/slate Armory wall segment + dark stone plinth
-          pushColoredBox(armoryParts, w, obs.height, d, cx, obs.height * 0.5, cz, 0x4f5c6b);
-          pushColoredBox(armoryParts, w + 0.08, 0.48, d + 0.08, cx, 0.24, cz, 0x2f3844);
+          // Solid fortified wall/pillar segment (honors per-room warm timber/stone or cool vault tint)
+          const wallColor = obs.color ?? 0x4f5c6b;
+          const plinthColor = obs.id.startsWith('room_a_')
+            ? 0x36281c
+            : obs.id.startsWith('room_b_')
+            ? 0x24313d
+            : 0x2f3844;
+          pushColoredBox(armoryParts, w, obs.height, d, cx, obs.height * 0.5, cz, wallColor);
+          pushColoredBox(armoryParts, w + 0.08, 0.48, d + 0.08, cx, 0.24, cz, plinthColor);
+          if (obs.id.startsWith('room_b_pillar_')) {
+            // Stone vault pillar capital + upper cornice band
+            pushColoredBox(armoryParts, w + 0.2, 0.24, d + 0.2, cx, obs.height - 0.14, cz, 0x2a3947);
+            pushColoredBox(armoryParts, w + 0.12, 0.14, d + 0.12, cx, 1.85, cz, 0x526b80);
+          }
         }
       } else if (obs.kind === 'crate') {
-        if (obs.requiresPierUnlocked) {
+        if (obs.id === 'room_a_barrel_stack') {
+          // Room A Powder Magazine central barrel cover stack (timber kegs + iron bands + crate core)
+          pushColoredBox(armoryParts, w * 0.62, 1.05, d * 0.68, cx - 0.2, 0.525, cz, 0x6b4a2b);
+          const barrelOffsets: [number, number, number][] = [
+            [cx - 0.72, 0.56, cz - 0.52],
+            [cx + 0.65, 0.56, cz - 0.45],
+            [cx + 0.58, 0.56, cz + 0.52],
+            [cx - 0.65, 0.56, cz + 0.54],
+            [cx + 0.05, 1.38, cz - 0.1],
+          ];
+          for (const [bx, by, bz] of barrelOffsets) {
+            const barrelGeo = new THREE.CylinderGeometry(0.36, 0.4, 1.08, 8);
+            barrelGeo.translate(bx, by, bz);
+            armoryParts.push(this.colorizeGeometry(barrelGeo, 0x7c4e28));
+            barrelGeo.dispose();
+
+            const hoopGeo = new THREE.CylinderGeometry(0.41, 0.41, 0.09, 8);
+            hoopGeo.translate(bx, by + 0.26, bz);
+            armoryParts.push(this.colorizeGeometry(hoopGeo, 0x2a313a));
+            hoopGeo.dispose();
+          }
+        } else if (obs.requiresPierUnlocked) {
           const crate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w, obs.height, d)), crateMat);
           crate.position.set(cx, obs.height * 0.5, cz);
           pierCoverGroup.add(crate);
@@ -1926,70 +1990,148 @@ export class AssetFactory {
         glbSlots.debrisBarrelMeshes.push(barrel1, barrel2);
         collidableMeshes.push(cross1);
       } else if (obs.kind === 'perk') {
-        // Low-poly crimson & brass Iron Kraken Rum Perk Machine facing west toward courtyard center
-        const perkGroup = new THREE.Group();
-        perkGroup.position.set(cx, 0, cz);
-        perkGroup.rotation.y = -Math.PI / 2;
-
-        const crimsonMat = this.trackMat(
-          new THREE.MeshLambertMaterial({
-            color: 0xa11d2d,
-            emissive: 0x1a0307,
-            flatShading: true,
-          })
-        );
-        const brassPerkMat = this.trackMat(
-          new THREE.MeshLambertMaterial({
-            color: 0xe2b249,
-            emissive: 0x1f1504,
-            flatShading: true,
-          })
-        );
-        const signMat = this.trackMat(
-          new THREE.MeshBasicMaterial({ map: this.createPerkSignTexture() })
-        );
-
-        const body = new THREE.Mesh(
-          this.trackGeo(new THREE.BoxGeometry(w * 0.92, 1.88, d * 0.88)),
-          crimsonMat
-        );
-        body.position.set(0, 0.94, 0);
-        perkGroup.add(body);
-        collidableMeshes.push(body);
-
-        const trimBase = new THREE.BoxGeometry(w * 1.0, 0.22, d * 0.96);
-        trimBase.translate(0, 0.11, 0);
-        const trimCrown = new THREE.BoxGeometry(w * 1.02, 0.24, d * 0.98);
-        trimCrown.translate(0, 1.98, 0);
-        const kegFlask = new THREE.CylinderGeometry(0.18, 0.2, 0.36, 8);
-        kegFlask.translate(0, 2.24, 0);
-        const brassMesh = new THREE.Mesh(
-          this.mergeAndTrack([trimBase, trimCrown, kegFlask]),
-          brassPerkMat
-        );
-        perkGroup.add(brassMesh);
-
-        const plaque = new THREE.Mesh(
-          this.trackGeo(new THREE.PlaneGeometry(0.88, 0.44)),
-          signMat
-        );
-        plaque.position.set(0, 1.42, d * 0.445);
-        perkGroup.add(plaque);
-
-        const beaconMat = this.trackMat(
-          new THREE.MeshBasicMaterial({ color: 0xff4d5a })
-        );
-        perkBeacon = new THREE.Mesh(
-          this.trackGeo(new THREE.OctahedronGeometry(0.22, 0)),
-          beaconMat
-        );
-        perkBeacon.position.set(cx, 2.66, cz);
-        group.add(perkBeacon);
-        group.add(perkGroup);
+        // Built below from modular PERK_LIST registry with 5 distinct silhouettes
+        continue;
       }
     }
 
-    // Batched Fortified Center Armory Roof, Corner Buttresses, Battlements, Interior Floor & Racks (1 draw call!)
+    // 5b. Modular 5-Perk-Machine Silhouettes + Colored Beacons from src/game/perks.ts
+    const perkBrassMat = this.trackMat(
+      new THREE.MeshLambertMaterial({
+        color: 0xe2b249,
+        emissive: 0x1f1504,
+        flatShading: true,
+      })
+    );
+    const perkBeaconGeo = this.trackGeo(new THREE.OctahedronGeometry(0.21, 0));
+    const perkPlaqueGeo = this.trackGeo(new THREE.PlaneGeometry(0.88, 0.44));
+    for (const spec of PERK_LIST) {
+      const perkGroup = new THREE.Group();
+      perkGroup.name = `PerkMachine_${spec.id}`;
+      perkGroup.position.set(spec.position.x, 0, spec.position.z);
+      perkGroup.rotation.y = spec.facingYaw;
+
+      const bodyMat = this.trackMat(
+        new THREE.MeshLambertMaterial({
+          color: spec.accentColor,
+          emissive: spec.color,
+          emissiveIntensity: 0.14,
+          flatShading: true,
+        })
+      );
+      const signMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ map: this.createPerkSignTexture(spec) })
+      );
+      const beaconMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: spec.color })
+      );
+
+      // Distinct low-poly cabinet + brass crown silhouette per perk
+      const trimParts: THREE.BufferGeometry[] = [];
+      let bodyW = 1.04;
+      let bodyH = 1.88;
+      let bodyD = 0.86;
+      if (spec.id === 'quick_revive') {
+        // Siren's Draft: sleek nautical column with swept wave-crest side fins
+        bodyW = 0.94;
+        bodyH = 1.96;
+        bodyD = 0.8;
+        const finL = new THREE.BoxGeometry(0.14, 1.32, 0.34);
+        finL.translate(-0.52, 1.18, -0.08);
+        const finR = new THREE.BoxGeometry(0.14, 1.32, 0.34);
+        finR.translate(0.52, 1.18, -0.08);
+        const crest = new THREE.ConeGeometry(0.32, 0.42, 6);
+        crest.translate(0, 2.24, 0);
+        trimParts.push(finL, finR, crest);
+      } else if (spec.id === 'speed_cola') {
+        // Gale-Force Grogg: stepped apothecary dispenser with dual slanted shoulder bottle racks
+        bodyW = 1.08;
+        bodyH = 1.82;
+        bodyD = 0.86;
+        const rackL = new THREE.BoxGeometry(0.24, 0.68, 0.62);
+        rackL.translate(-0.52, 1.48, 0);
+        const rackR = new THREE.BoxGeometry(0.24, 0.68, 0.62);
+        rackR.translate(0.52, 1.48, 0);
+        const spire = new THREE.CylinderGeometry(0.12, 0.24, 0.48, 6);
+        spire.translate(0, 2.24, 0);
+        trimParts.push(rackL, rackR, spire);
+      } else if (spec.id === 'double_tap') {
+        // Twin-Flint Tonic: broad gunsmith cabinet with twin vertical brass flintlock pipes
+        bodyW = 1.12;
+        bodyH = 1.86;
+        bodyD = 0.88;
+        const pipeL = new THREE.CylinderGeometry(0.085, 0.095, 0.56, 8);
+        pipeL.translate(-0.24, 2.26, 0);
+        const pipeR = new THREE.CylinderGeometry(0.085, 0.095, 0.56, 8);
+        pipeR.translate(0.24, 2.26, 0);
+        const bridge = new THREE.BoxGeometry(0.62, 0.12, 0.26);
+        bridge.translate(0, 2.18, 0);
+        trimParts.push(pipeL, pipeR, bridge);
+      } else if (spec.id === 'juggernog') {
+        // Iron Kraken Rum: armored crimson & brass vault with horizontal rum-keg crown
+        bodyW = 1.1;
+        bodyH = 1.9;
+        bodyD = 0.9;
+        const bolsterL = new THREE.BoxGeometry(0.16, 1.64, 0.94);
+        bolsterL.translate(-0.56, 0.98, 0);
+        const bolsterR = new THREE.BoxGeometry(0.16, 1.64, 0.94);
+        bolsterR.translate(0.56, 0.98, 0);
+        const kegFlask = new THREE.CylinderGeometry(0.22, 0.24, 0.44, 8);
+        kegFlask.translate(0, 2.24, 0);
+        trimParts.push(bolsterL, bolsterR, kegFlask);
+      } else {
+        // Tradewind Rum (Stamin-Up): angled sail-crest cabinet with brass compass-wheel topper
+        bodyW = 1.02;
+        bodyH = 1.94;
+        bodyD = 0.84;
+        const sailL = new THREE.BoxGeometry(0.12, 0.85, 0.56);
+        sailL.rotateZ(0.2);
+        sailL.translate(-0.54, 1.64, 0);
+        const sailR = new THREE.BoxGeometry(0.12, 0.85, 0.56);
+        sailR.rotateZ(-0.2);
+        sailR.translate(0.54, 1.64, 0);
+        const wheel = new THREE.TorusGeometry(0.2, 0.05, 6, 8);
+        wheel.translate(0, 2.26, 0);
+        trimParts.push(sailL, sailR, wheel);
+      }
+
+      const body = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(bodyW, bodyH, bodyD)),
+        bodyMat
+      );
+      body.position.set(0, bodyH * 0.5, 0);
+      perkGroup.add(body);
+      collidableMeshes.push(body);
+
+      const trimBase = new THREE.BoxGeometry(bodyW + 0.1, 0.22, bodyD + 0.08);
+      trimBase.translate(0, 0.11, 0);
+      const trimCrown = new THREE.BoxGeometry(bodyW + 0.12, 0.22, bodyD + 0.1);
+      trimCrown.translate(0, bodyH + 0.11, 0);
+      trimParts.push(trimBase, trimCrown);
+
+      const brassMesh = new THREE.Mesh(this.mergeAndTrack(trimParts), perkBrassMat);
+      perkGroup.add(brassMesh);
+
+      // Emissive dispenser window strip on front face
+      const glowStrip = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(bodyW * 0.66, 0.22, 0.04)),
+        beaconMat
+      );
+      glowStrip.position.set(0, 0.86, bodyD * 0.5 + 0.015);
+      perkGroup.add(glowStrip);
+
+      const plaque = new THREE.Mesh(perkPlaqueGeo, signMat);
+      plaque.position.set(0, 1.44, bodyD * 0.5 + 0.02);
+      perkGroup.add(plaque);
+
+      const beacon = new THREE.Mesh(perkBeaconGeo, beaconMat);
+      beacon.position.set(spec.position.x, 2.72, spec.position.z);
+      group.add(beacon);
+      perkBeacons.push(beacon);
+      group.add(perkGroup);
+    }
+
+    // Batched Fortified Center Armory + Room A + Room B Roofs, Buttresses, Interior Floors & Racks (1 draw call!)
     const ab = CONFIG.ARMORY_BOUNDS;
     const armoryCx = (ab.minX + ab.maxX) * 0.5;
     const armoryCz = (ab.minZ + ab.maxZ) * 0.5;
@@ -2048,10 +2190,48 @@ export class AssetFactory {
       merlon.dispose();
     }
 
+    // Room A (Powder Magazine, West) floor, roof slab, timber ceiling rafters, corner posts & SMG rack
+    const ra = CONFIG.ROOM_A_BOUNDS;
+    const raW = ra.maxX - ra.minX;
+    const raD = ra.maxZ - ra.minZ;
+    const raCx = (ra.minX + ra.maxX) * 0.5;
+    const raCz = (ra.minZ + ra.maxZ) * 0.5;
+    pushColoredBox(armoryParts, raW - 0.45, 0.04, raD - 0.9, raCx + 0.22, 0.018, raCz, 0x4b3522);
+    pushColoredBox(armoryParts, raW + 0.35, 0.28, raD + 0.45, raCx - 0.12, ra.height + 0.14, raCz, 0x2e2319);
+    // Overhead heavy timber beams across Room A ceiling
+    for (const beamX of [-21.0, -17.0, -13.0]) {
+      pushColoredBox(armoryParts, 0.34, 0.24, raD - 0.9, beamX, ra.height - 0.14, raCz, 0x3c2919);
+    }
+    // Room A West corner posts
+    pushColoredBox(armoryParts, 0.62, ra.height - 0.1, 0.62, ra.minX + 0.22, (ra.height - 0.1) * 0.5, ra.minZ + 0.22, 0x382a1e);
+    pushColoredBox(armoryParts, 0.62, ra.height - 0.1, 0.62, ra.minX + 0.22, (ra.height - 0.1) * 0.5, ra.maxZ - 0.22, 0x382a1e);
+    // Room A SMG Wall-Buy backboard & gun silhouette on South interior wall
+    pushColoredBox(armoryParts, 1.95, 0.92, 0.1, CONFIG.WALL_BUY_POS.x, 1.4, ra.maxZ - 0.5, 0x5c3c24);
+    pushColoredBox(armoryParts, 0.85, 0.14, 0.08, CONFIG.WALL_BUY_POS.x, 1.24, ra.maxZ - 0.58, 0x3ef0a0);
+
+    // Room B (Harbor Morgue, East) slate floor, stone vault roof, vault ribs, corner pilasters & Shotgun rack
+    const rb = CONFIG.ROOM_B_BOUNDS;
+    const rbW = rb.maxX - rb.minX;
+    const rbD = rb.maxZ - rb.minZ;
+    const rbCx = (rb.minX + rb.maxX) * 0.5;
+    const rbCz = (rb.minZ + rb.maxZ) * 0.5;
+    pushColoredBox(armoryParts, rbW - 0.45, 0.04, rbD - 0.9, rbCx - 0.22, 0.018, rbCz, 0x2b3b47);
+    pushColoredBox(armoryParts, rbW + 0.35, 0.28, rbD + 0.45, rbCx + 0.12, rb.height + 0.14, rbCz, 0x202d38);
+    // Overhead coastal stone vault ribs across Room B ceiling
+    for (const ribX of [13.0, 17.0, 21.0]) {
+      pushColoredBox(armoryParts, 0.36, 0.24, rbD - 0.9, ribX, rb.height - 0.14, rbCz, 0x2e4152);
+    }
+    // Room B East corner pilasters
+    pushColoredBox(armoryParts, 0.62, rb.height - 0.1, 0.62, rb.maxX - 0.22, (rb.height - 0.1) * 0.5, rb.minZ + 0.22, 0x243340);
+    pushColoredBox(armoryParts, 0.62, rb.height - 0.1, 0.62, rb.maxX - 0.22, (rb.height - 0.1) * 0.5, rb.maxZ - 0.22, 0x243340);
+    // Room B Shotgun Wall-Buy backboard & gun silhouette on North interior wall
+    pushColoredBox(armoryParts, 1.95, 0.92, 0.1, CONFIG.ROOM_B_SHOTGUN_POS.x, 1.4, rb.minZ + 0.5, 0x2b3d4f);
+    pushColoredBox(armoryParts, 0.95, 0.14, 0.08, CONFIG.ROOM_B_SHOTGUN_POS.x, 1.24, rb.minZ + 0.58, 0xff8f44);
+
     // Expanded interior timber/slate floor (19.1m × 14.1m) + wooden wall weapon rack backboards
     const armoryFloorGeo = new THREE.BoxGeometry(armoryW - 0.9, 0.04, armoryD - 0.9);
     armoryFloorGeo.translate(armoryCx, 0.015, armoryCz);
-    armoryParts.push(this.colorizeGeometry(armoryFloorGeo, 0x352920));
+    armoryParts.push(this.colorizeGeometry(armoryFloorGeo, 0x3a2d23));
     armoryFloorGeo.dispose();
 
     const rackPanelW = new THREE.BoxGeometry(0.1, 0.9, 1.9);
@@ -2085,7 +2265,7 @@ export class AssetFactory {
     armoryParts.push(this.colorizeGeometry(sniperDisplay, 0x7cf8ff));
     sniperDisplay.dispose();
 
-    // Exterior Riot Shield Duo Terminal Console mounted on South-East front stone pier (clear of South door & SE window)
+    // Exterior Riot Shield Duo Terminal Console mounted on South-East front stone pier (clear of South window)
     const rk = CONFIG.ARMORY_RIOT_KIOSK_POS;
     pushColoredBox(armoryParts, 0.56, 1.38, 0.24, rk.x, 0.69, rk.z, 0x26313d);
     pushColoredBox(armoryParts, 0.62, 0.14, 0.3, rk.x, 1.42, rk.z + 0.02, 0xd4a442);
@@ -2114,32 +2294,91 @@ export class AssetFactory {
       group.add(mergedBars);
     }
 
-    // Efficient faux Armory interior lighting: 3 bright MeshBasic ceiling light strips, 3 floor glow pools, + 1 merged wall-sconce batch (0 extra PointLights)
-    const ceilingGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffe3a8 }));
-    const ceilingStripGeo = this.trackGeo(new THREE.BoxGeometry(3.1, 0.08, 1.0));
-    const floorGlowMat = this.trackMat(
+    // Practical zero-PointLight lighting: batched MeshBasic ceiling lanterns + soft radial floor glow pools + sconces
+    // Warm amber (0xffc875) inside Armory & Room A (Powder Magazine); Cool seafoam/cyan (0x6ce8ff) inside Room B (Harbor Morgue)
+    const warmCeilingLanternMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffc875 }));
+    const coolCeilingLanternMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x6ce8ff }));
+    const lanternCageMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x262e38, flatShading: true })
+    );
+    const warmFloorGlowMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: this.createWarmFloorGlowTexture(),
         transparent: true,
-        opacity: 0.44,
+        opacity: 0.48,
         depthWrite: false,
       })
     );
-    const floorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(6.8, 6.8));
-    const lightXs = [-5.5, 0, 5.5];
-    for (const lx of lightXs) {
-      const strip = new THREE.Mesh(ceilingStripGeo, ceilingGlowMat);
-      strip.position.set(lx, ab.height - 0.06, armoryCz);
-      group.add(strip);
+    const coolFloorGlowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createCoolFloorGlowTexture(),
+        transparent: true,
+        opacity: 0.46,
+        depthWrite: false,
+      })
+    );
+    const floorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(7.2, 7.2));
+    const roomFloorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(6.4, 6.4));
 
-      const floorGlow = new THREE.Mesh(floorGlowGeo, floorGlowMat);
+    const warmLanternGlowParts: THREE.BufferGeometry[] = [];
+    const coolLanternGlowParts: THREE.BufferGeometry[] = [];
+    const ceilingCageParts: THREE.BufferGeometry[] = [];
+
+    const addCeilingLantern = (
+      lx: number,
+      lz: number,
+      ceilingY: number,
+      glowTarget: THREE.BufferGeometry[],
+      floorMat: THREE.MeshBasicMaterial,
+      glowGeo: THREE.PlaneGeometry
+    ) => {
+      // Suspension chain + brass/iron cap + emissive lantern globe
+      const chain = new THREE.BoxGeometry(0.06, 0.48, 0.06);
+      chain.translate(lx, ceilingY - 0.24, lz);
+      ceilingCageParts.push(chain);
+
+      const hood = new THREE.CylinderGeometry(0.16, 0.34, 0.14, 6);
+      hood.translate(lx, ceilingY - 0.52, lz);
+      ceilingCageParts.push(hood);
+
+      const baseRing = new THREE.CylinderGeometry(0.24, 0.18, 0.08, 6);
+      baseRing.translate(lx, ceilingY - 0.88, lz);
+      ceilingCageParts.push(baseRing);
+
+      const core = new THREE.OctahedronGeometry(0.22, 0);
+      core.translate(lx, ceilingY - 0.7, lz);
+      glowTarget.push(core);
+
+      const glowStrip = new THREE.BoxGeometry(1.5, 0.06, 0.55);
+      glowStrip.translate(lx, ceilingY - 0.06, lz);
+      glowTarget.push(glowStrip);
+
+      const floorGlow = new THREE.Mesh(glowGeo, floorMat);
       floorGlow.rotation.x = -Math.PI / 2;
-      floorGlow.position.set(lx, 0.045, armoryCz);
+      floorGlow.position.set(lx, 0.048, lz);
       group.add(floorGlow);
-    }
+    };
 
-    // Eye-level warm brass wall sconces inside the Armory (batched into 1 glow mesh + 1 bracket mesh)
-    const sconceConfigs: { x: number; z: number; axis: 'x' | 'z' }[] = [
+    // Armory warm amber ceiling lanterns (3 across main hall)
+    for (const lx of [-5.5, 0, 5.5]) {
+      addCeilingLantern(lx, armoryCz, ab.height, warmLanternGlowParts, warmFloorGlowMat, floorGlowGeo);
+    }
+    // Room A (Powder Magazine) warm amber ceiling lanterns (2 flanking barrel cover)
+    addCeilingLantern(-13.8, 0, ra.height, warmLanternGlowParts, warmFloorGlowMat, roomFloorGlowGeo);
+    addCeilingLantern(-20.2, 0, ra.height, warmLanternGlowParts, warmFloorGlowMat, roomFloorGlowGeo);
+
+    // Room B (Harbor Morgue) cool seafoam/cyan ceiling lanterns (3 clear of stone pillars)
+    addCeilingLantern(13.0, -3.0, rb.height, coolLanternGlowParts, coolFloorGlowMat, roomFloorGlowGeo);
+    addCeilingLantern(17.0, 0.0, rb.height, coolLanternGlowParts, coolFloorGlowMat, roomFloorGlowGeo);
+    addCeilingLantern(21.0, 3.0, rb.height, coolLanternGlowParts, coolFloorGlowMat, roomFloorGlowGeo);
+
+    group.add(new THREE.Mesh(this.mergeAndTrack(ceilingCageParts), lanternCageMat));
+    group.add(new THREE.Mesh(this.mergeAndTrack(warmLanternGlowParts), warmCeilingLanternMat));
+    group.add(new THREE.Mesh(this.mergeAndTrack(coolLanternGlowParts), coolCeilingLanternMat));
+
+    // Eye-level warm brass wall sconces inside Armory & Room A + cool cyan sconces inside Room B (batched)
+    const warmSconceConfigs: { x: number; z: number; axis: 'x' | 'z' }[] = [
+      // Armory
       { x: -1.8, z: ab.maxZ - 0.51, axis: 'x' },
       { x: 1.8, z: ab.maxZ - 0.51, axis: 'x' },
       { x: -8.3, z: ab.maxZ - 0.51, axis: 'x' },
@@ -2150,34 +2389,58 @@ export class AssetFactory {
       { x: ab.minX + 0.51, z: 1.2, axis: 'z' },
       { x: ab.maxX - 0.51, z: -2.6, axis: 'z' },
       { x: ab.maxX - 0.51, z: 3.4, axis: 'z' },
+      // Room A (Powder Magazine)
+      { x: -13.5, z: ra.maxZ - 0.51, axis: 'x' },
+      { x: -20.5, z: ra.maxZ - 0.51, axis: 'x' },
+      { x: -13.5, z: ra.minZ + 0.51, axis: 'x' },
+      { x: ra.minX + 0.51, z: -3.2, axis: 'z' },
+      { x: ra.minX + 0.51, z: 3.2, axis: 'z' },
     ];
-    const sconceGlowParts: THREE.BufferGeometry[] = [];
+    const coolSconceConfigs: { x: number; z: number; axis: 'x' | 'z' }[] = [
+      // Room B (Harbor Morgue)
+      { x: 13.5, z: rb.minZ + 0.51, axis: 'x' },
+      { x: 20.5, z: rb.minZ + 0.51, axis: 'x' },
+      { x: 13.5, z: rb.maxZ - 0.51, axis: 'x' },
+      { x: rb.maxX - 0.51, z: -3.2, axis: 'z' },
+      { x: rb.maxX - 0.51, z: 3.2, axis: 'z' },
+    ];
     const sconceBracketParts: THREE.BufferGeometry[] = [];
-    for (const sc of sconceConfigs) {
-      const bw = sc.axis === 'x' ? 0.34 : 0.08;
-      const bd = sc.axis === 'x' ? 0.08 : 0.34;
-      const gw = sc.axis === 'x' ? 0.24 : 0.1;
-      const gd = sc.axis === 'x' ? 0.1 : 0.24;
+    const warmSconceGlowParts: THREE.BufferGeometry[] = [];
+    const coolSconceGlowParts: THREE.BufferGeometry[] = [];
 
-      const bracket = new THREE.BoxGeometry(bw, 0.38, bd);
-      bracket.translate(sc.x, 2.55, sc.z);
-      sconceBracketParts.push(bracket);
+    const pushSconces = (
+      configs: { x: number; z: number; axis: 'x' | 'z' }[],
+      glowTarget: THREE.BufferGeometry[]
+    ) => {
+      for (const sc of configs) {
+        const bw = sc.axis === 'x' ? 0.34 : 0.08;
+        const bd = sc.axis === 'x' ? 0.08 : 0.34;
+        const gw = sc.axis === 'x' ? 0.24 : 0.1;
+        const gd = sc.axis === 'x' ? 0.1 : 0.24;
 
-      const glow = new THREE.BoxGeometry(gw, 0.24, gd);
-      glow.translate(sc.x, 2.58, sc.z);
-      sconceGlowParts.push(glow);
-    }
+        const bracket = new THREE.BoxGeometry(bw, 0.38, bd);
+        bracket.translate(sc.x, 2.55, sc.z);
+        sconceBracketParts.push(bracket);
+
+        const glow = new THREE.BoxGeometry(gw, 0.24, gd);
+        glow.translate(sc.x, 2.58, sc.z);
+        glowTarget.push(glow);
+      }
+    };
+    pushSconces(warmSconceConfigs, warmSconceGlowParts);
+    pushSconces(coolSconceConfigs, coolSconceGlowParts);
+
     const sconceBracketMat = this.trackMat(
       new THREE.MeshLambertMaterial({ color: 0xc5973b, emissive: 0x1a1204, flatShading: true })
     );
     group.add(new THREE.Mesh(this.mergeAndTrack(sconceBracketParts), sconceBracketMat));
-    const sconceGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffd28a }));
-    group.add(new THREE.Mesh(this.mergeAndTrack(sconceGlowParts), sconceGlowMat));
+    group.add(new THREE.Mesh(this.mergeAndTrack(warmSconceGlowParts), warmCeilingLanternMat));
+    group.add(new THREE.Mesh(this.mergeAndTrack(coolSconceGlowParts), coolCeilingLanternMat));
 
-    // Exterior & Interior Armory Signage
+    // Exterior & Interior Armory + Exit Doorway Signage
     const armorySignMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        map: this.createStationSignTexture('ARMORY', 'DOORS 750 DOUBLOONS', '#f4be42', '#17120c'),
+        map: this.createStationSignTexture('ARMORY', 'CURSED COURTYARD', '#f4be42', '#17120c'),
       })
     );
     const armorySignGeo = this.trackGeo(new THREE.PlaneGeometry(2.05, 0.72));
@@ -2190,10 +2453,30 @@ export class AssetFactory {
     signNorth.rotation.y = Math.PI;
     group.add(signNorth);
 
-    const signEast = new THREE.Mesh(armorySignGeo, armorySignMat);
-    signEast.position.set(ab.maxX + 0.04, 3.2, -0.5);
-    signEast.rotation.y = Math.PI / 2;
-    group.add(signEast);
+    // Interior doorway headers guiding player toward West (Powder Magazine) and East (Harbor Morgue) exits
+    const westDoorSign = new THREE.Mesh(
+      armorySignGeo,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('POWDER MAGAZINE', 'WEST DOOR — 750', '#ffc875', '#21160c'),
+        })
+      )
+    );
+    westDoorSign.position.set(ab.minX + 0.52, 3.45, CONFIG.ARMORY_DOORS[0].z);
+    westDoorSign.rotation.y = Math.PI / 2;
+    group.add(westDoorSign);
+
+    const eastDoorSign = new THREE.Mesh(
+      armorySignGeo,
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('HARBOR MORGUE', 'EAST DOOR — 750', '#6ce8ff', '#0c1c26'),
+        })
+      )
+    );
+    eastDoorSign.position.set(ab.maxX - 0.52, 3.45, CONFIG.ARMORY_DOORS[1].z);
+    eastDoorSign.rotation.y = -Math.PI / 2;
+    group.add(eastDoorSign);
 
     const riotPlaque = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(0.92, 0.44)),
@@ -2219,17 +2502,20 @@ export class AssetFactory {
     riflePlaque.rotation.y = Math.PI / 2;
     group.add(riflePlaque);
 
-    const shotgunPlaque = new THREE.Mesh(
-      plaqueGeo,
-      this.trackMat(
-        new THREE.MeshBasicMaterial({
-          map: this.createStationSignTexture('BLUNDERBUSS', '1,250 DOUBLOONS', '#ff8f44'),
-        })
-      )
+    const shotgunPlaqueMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createStationSignTexture('BLUNDERBUSS', '1,250 DOUBLOONS', '#ff8f44'),
+      })
     );
+    const shotgunPlaque = new THREE.Mesh(plaqueGeo, shotgunPlaqueMat);
     shotgunPlaque.position.set(ab.maxX - 0.56, 1.65, CONFIG.ARMORY_SHOTGUN_POS.z);
     shotgunPlaque.rotation.y = -Math.PI / 2;
     group.add(shotgunPlaque);
+
+    // Room B (Harbor Morgue) Shotgun Wall-Buy Plaque on North interior wall
+    const roomBShotgunPlaque = new THREE.Mesh(plaqueGeo, shotgunPlaqueMat);
+    roomBShotgunPlaque.position.set(CONFIG.ROOM_B_SHOTGUN_POS.x, 1.68, rb.minZ + 0.56);
+    group.add(roomBShotgunPlaque);
 
     const sniperPlaque = new THREE.Mesh(
       plaqueGeo,
@@ -2279,7 +2565,7 @@ export class AssetFactory {
     grenadePlaque.rotation.y = -Math.PI / 2;
     group.add(grenadePlaque);
 
-    // Interactive Mystery Box Crate (West Interior Wall: x = -6.8, z = -0.5)
+    // Interactive Mystery Box Crate (West Interior Wall: x = -8.7, z = -0.5)
     const mysteryBox = this.createMysteryBoxVisual();
     mysteryBox.root.position.set(
       CONFIG.ARMORY_MYSTERY_BOX_POS.x,
@@ -2302,7 +2588,7 @@ export class AssetFactory {
       glbSlots.staticCrateMesh = mergedCrateMesh;
     }
 
-    // 6. Wall-Buy Station Plaque on crates_wallbuy
+    // 6. SMG Wall-Buy Station Plaque inside Room A (Powder Magazine South wall, facing North -Z)
     const wallBuyMat = this.trackMat(
       new THREE.MeshBasicMaterial({ map: this.createWallBuySignTexture() })
     );
@@ -2310,29 +2596,39 @@ export class AssetFactory {
       this.trackGeo(new THREE.PlaneGeometry(1.75, 0.88)),
       wallBuyMat
     );
-    wallBuyIndicator.position.set(CONFIG.WALL_BUY_POS.x + 1.05, 1.35, CONFIG.WALL_BUY_POS.z);
-    wallBuyIndicator.rotation.y = Math.PI / 2;
+    wallBuyIndicator.position.set(CONFIG.WALL_BUY_POS.x, 1.68, ra.maxZ - 0.56);
+    wallBuyIndicator.rotation.y = Math.PI;
     group.add(wallBuyIndicator);
 
-    // 7. Lantern Posts around Courtyard & Pier (batched poles/caps, emissive flames without extra PointLights)
+    // 7. Lantern Posts around Courtyard & Pier (batched poles/caps, emissive flames + soft floor glow pools, 0 PointLights)
     const postMat = this.trackMat(
       new THREE.MeshLambertMaterial({ color: 0x1c2126, flatShading: true })
     );
     const flameMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: CONFIG.COLORS.LANTERN_AMBER })
     );
+    const postGlowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.createWarmFloorGlowTexture(),
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+      })
+    );
+    const postGlowGeo = this.trackGeo(new THREE.PlaneGeometry(5.2, 5.2));
     const flameGeo = this.trackGeo(new THREE.OctahedronGeometry(0.14, 0));
     const lanternPostParts: THREE.BufferGeometry[] = [];
     const lanternCoords: [number, number][] = [
-      [-21.0, -21.0],
-      [15.8, -21.0],
-      [-21.0, 21.0],
-      [15.8, 21.0],
-      [-11.2, 6.2],
-      [16.8, -3.5],
-      [16.8, 3.5],
-      [34.5, -5.8],
-      [34.5, 5.8],
+      [-26.0, -21.0],
+      [25.8, -21.0],
+      [-26.0, 21.0],
+      [25.8, 21.0],
+      [-11.2, 8.2],
+      [11.2, 8.2],
+      [26.8, -3.5],
+      [26.8, 3.5],
+      [44.5, -5.8],
+      [44.5, 5.8],
     ];
     for (const [lx, lz] of lanternCoords) {
       const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 3.2, 6);
@@ -2347,6 +2643,11 @@ export class AssetFactory {
       flame.position.set(lx, 3.12, lz);
       group.add(flame);
       lanternFlames.push(flame);
+
+      const postGlow = new THREE.Mesh(postGlowGeo, postGlowMat);
+      postGlow.rotation.x = -Math.PI / 2;
+      postGlow.position.set(lx, lx > CONFIG.COURTYARD_BOUNDS.maxX ? 0.042 : 0.036, lz);
+      group.add(postGlow);
     }
     if (lanternPostParts.length > 0) {
       const mergedPosts = new THREE.Mesh(this.mergeAndTrack(lanternPostParts), postMat);
@@ -2417,7 +2718,8 @@ export class AssetFactory {
       debrisGateGroup,
       pierCoverGroup,
       wallBuyIndicator,
-      perkBeacon,
+      perkBeacon: perkBeacons[0] ?? null,
+      perkBeacons,
       mysteryBox,
       collidableMeshes,
       waterMesh,

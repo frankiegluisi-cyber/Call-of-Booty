@@ -213,12 +213,12 @@ test('Iron Kraken Rum perk rejects insufficient Doubloons, raises maxHp/hp to 16
   state.phase = 'playing';
   state.hp = 45;
 
-  awardDoubloons(state, 1999);
+  awardDoubloons(state, 2499);
   assert.equal(tryBuyIronKraken(state), 'insufficient');
   assert.equal(state.hasIronKraken, false);
   assert.equal(state.maxHp, CONFIG.PLAYER_MAX_HP);
 
-  awardDoubloons(state, 501); // 2500 total
+  awardDoubloons(state, 501); // 3000 total
   assert.equal(tryBuyIronKraken(state), 'bought');
   assert.equal(state.doubloons, 500);
   assert.equal(state.hasIronKraken, true);
@@ -378,24 +378,36 @@ test('CoD passive health regeneration waits 4s, heals smoothly, and resets on in
   assert.equal(state.hp, state.maxHp);
 });
 
-test('Exterior player spawn in courtyard is unobstructed and buyable Armory doors cost 750 Doubloons', () => {
+test('Player spawns unobstructed inside Armory and both West & East exit doors open for 750 Doubloons each', () => {
   const spawn = CONFIG.PLAYER_SPAWN;
   const resolved = resolveArenaMovement(spawn.x, spawn.z, CONFIG.PLAYER_RADIUS, false);
   assert.equal(resolved.x, spawn.x);
   assert.equal(resolved.z, spawn.z);
-  assert.ok(spawn.z > CONFIG.ARMORY_BOUNDS.maxZ);
+  assert.ok(
+    spawn.x >= CONFIG.ARMORY_INTERIOR.minX &&
+      spawn.x <= CONFIG.ARMORY_INTERIOR.maxX &&
+      spawn.z >= CONFIG.ARMORY_INTERIOR.minZ &&
+      spawn.z <= CONFIG.ARMORY_INTERIOR.maxZ
+  );
 
   const state = createInitialGameState();
   state.phase = 'playing';
-  assert.deepEqual(state.armoryDoorsOpen, [false]);
+  assert.deepEqual(state.armoryDoorsOpen, [false, false]);
   assert.equal(tryOpenArmoryDoor(state, 0), 'insufficient');
+  assert.equal(tryOpenArmoryDoor(state, 1), 'insufficient');
   assert.equal(tryOpenArmoryDoor(state, 9), 'invalid');
 
   awardDoubloons(state, 1500);
   assert.equal(tryOpenArmoryDoor(state, 0), 'opened');
   assert.equal(state.doubloons, 750);
   assert.equal(state.armoryDoorsOpen[0], true);
+  assert.equal(state.armoryDoorsOpen[1], false);
   assert.equal(tryOpenArmoryDoor(state, 0), 'already');
+
+  assert.equal(tryOpenArmoryDoor(state, 1), 'opened');
+  assert.equal(state.doubloons, 0);
+  assert.equal(state.armoryDoorsOpen[1], true);
+  assert.equal(tryOpenArmoryDoor(state, 1), 'already');
 });
 
 test('Mystery Box spins for 950 Doubloons, presents Ray Gun / Lava Launcher / Chaingun, and equips or expires cleanly', () => {

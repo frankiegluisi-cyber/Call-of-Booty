@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CONFIG } from './config';
 import {
   BarricadeTurretState,
   syncTurretMuzzleWorld,
@@ -564,7 +565,7 @@ export class BarricadeSystem {
     const limit = arenaHalfSize - BARRICADE_CONFIG.arenaMargin;
     const inCourtyard = x >= -limit && x <= limit && z >= -limit && z <= limit;
     const inPier =
-      pierUnlocked && x >= arenaHalfSize - 0.2 && x <= 35.5 - BARRICADE_CONFIG.arenaMargin && z >= -5.2 && z <= 5.2;
+      pierUnlocked && x >= arenaHalfSize - 0.2 && x <= CONFIG.PIER_BOUNDS.maxX - BARRICADE_CONFIG.arenaMargin && z >= -5.2 && z <= 5.2;
 
     if (!inCourtyard && !inPier) return false;
 

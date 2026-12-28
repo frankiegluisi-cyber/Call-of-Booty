@@ -135,12 +135,12 @@ test('Riot Duo follows player cleanly inside and back outside unlocked Armory do
   const bars = new BarricadeSystem(scene, 6);
   const sys = new RiotDuoSystem(scene);
 
-  const mainDoor = armory.doors[0];
-  unlockArmoryDoor(mainDoor);
-  // Spawn duo outside South entrance, player walks inside Armory
-  sys.spawnDuo(mainDoor.x, mainDoor.z + 2.4, 0);
-  const playerInsideX = mainDoor.x;
-  const playerInsideZ = mainDoor.z - 2.4;
+  const westDoor = armory.doors[0];
+  unlockArmoryDoor(westDoor);
+  // Spawn duo inside Room A west of West Door, player walks inside Armory
+  sys.spawnDuo(westDoor.x - 2.4, westDoor.z, 0);
+  const playerInsideX = westDoor.x + 2.4;
+  const playerInsideZ = westDoor.z;
   assert.equal(isInsideArmory(playerInsideX, playerInsideZ), true);
 
   for (let step = 0; step < 90; step++) {
@@ -149,11 +149,11 @@ test('Riot Duo follows player cleanly inside and back outside unlocked Armory do
   assert.equal(isInsideArmory(sys.npcs[0].x, sys.npcs[0].z), true);
   assert.equal(isInsideArmory(sys.npcs[1].x, sys.npcs[1].z), true);
 
-  // Player exits back to courtyard -> duo follows cleanly outside
-  const playerOutsideZ = mainDoor.z + 3.2;
-  assert.equal(isInsideArmory(playerInsideX, playerOutsideZ), false);
+  // Player exits back into Room A (Powder Magazine) -> duo follows cleanly through West doorway
+  const playerOutsideX = westDoor.x - 3.2;
+  assert.equal(isInsideArmory(playerOutsideX, playerInsideZ), false);
   for (let step = 0; step < 90; step++) {
-    sys.update(1 / 30, camera, playerInsideX, playerOutsideZ, 0, false, armory, bars);
+    sys.update(1 / 30, camera, playerOutsideX, playerInsideZ, 0, false, armory, bars);
   }
   assert.equal(isInsideArmory(sys.npcs[0].x, sys.npcs[0].z), false);
   assert.equal(isInsideArmory(sys.npcs[1].x, sys.npcs[1].z), false);

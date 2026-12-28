@@ -7,6 +7,7 @@ import {
   WEAPONS,
   WeaponId,
 } from './config';
+import { createInitialOwnedPerks, OwnedPerksMap, tryBuyPerk } from './perks';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type ControlMode = 'desktop' | 'touch';
@@ -151,6 +152,7 @@ export interface GameState {
   isAds: boolean;
   pierUnlocked: boolean;
   hasIronKraken: boolean;
+  ownedPerks: OwnedPerksMap;
   hitstopTimer: number;
   cameraTrauma: number;
   hitmarkerTimer: number;
@@ -220,6 +222,7 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     isAds: false,
     pierUnlocked: false,
     hasIronKraken: false,
+    ownedPerks: createInitialOwnedPerks(),
     hitstopTimer: 0,
     cameraTrauma: 0,
     hitmarkerTimer: 0,
@@ -577,13 +580,7 @@ export function tryBuyAmmoBox(state: GameState): 'refilled' | 'full' | 'insuffic
 }
 
 export function tryBuyIronKraken(state: GameState): 'bought' | 'already' | 'insufficient' {
-  if (state.hasIronKraken) return 'already';
-  if (state.doubloons < CONFIG.PERK_JUGG_COST) return 'insufficient';
-  state.doubloons -= CONFIG.PERK_JUGG_COST;
-  state.hasIronKraken = true;
-  state.maxHp = CONFIG.PERK_JUGG_MAX_HP;
-  state.hp = CONFIG.PERK_JUGG_MAX_HP;
-  return 'bought';
+  return tryBuyPerk(state, 'juggernog');
 }
 
 export function tryOpenArmoryDoor(
@@ -782,7 +779,7 @@ export function resolveArenaMovement(
       px = Math.max(cb.minX + radius, Math.min(pb.maxX - radius, px));
     } else if (px > cb.maxX - radius && px < pb.minX + 1.0) {
       // Clamp Z to gateway or push back into courtyard/pier
-      if (px < 18.0) {
+      if (px < cb.maxX + 0.5) {
         px = cb.maxX - radius;
         pz = Math.max(cb.minZ + radius, Math.min(cb.maxZ - radius, pz));
       } else {

@@ -66,24 +66,24 @@ test('Mercenary LOS respects solid Armory walls and fires through open doors or 
     true
   );
 
-  // East boarded window (sill 0.95..2.15) blocks low floor shot (y=0.65) while allowing eye-height shot (y=1.48)
+  // South boarded window (sill 0.95..2.15) blocks low floor shot (y=0.65) while allowing eye-height shot (y=1.48)
+  assert.equal(
+    hasMercenaryLineOfSight(0, 0.65, 3.0, 0, 0.65, 10.0, false, doors, 50, windows),
+    false
+  );
+  assert.equal(
+    hasMercenaryLineOfSight(0, 1.48, 3.0, 0, 1.48, 10.0, false, doors, 50, windows),
+    true
+  );
+
+  // East door closed lower slab blocks low shot (y=0.65); opening East door clears it
   assert.equal(
     hasMercenaryLineOfSight(5.0, 0.65, -0.5, 12.0, 0.65, -0.5, false, doors, 50, windows),
     false
   );
+  unlockArmoryDoor(doors[1]);
   assert.equal(
-    hasMercenaryLineOfSight(5.0, 1.48, -0.5, 12.0, 1.48, -0.5, false, doors, 50, windows),
-    true
-  );
-
-  // South door closed lower slab blocks low shot (y=0.65); opening South door clears it
-  assert.equal(
-    hasMercenaryLineOfSight(0, 0.65, 3.0, 0, 0.65, 10.0, false, doors, 50, windows),
-    false
-  );
-  unlockArmoryDoor(doors[0]);
-  assert.equal(
-    hasMercenaryLineOfSight(0, 0.65, 3.0, 0, 0.65, 10.0, false, doors, 50, windows),
+    hasMercenaryLineOfSight(5.0, 0.65, -0.5, 12.0, 0.65, -0.5, false, doors, 50, windows),
     true
   );
 });

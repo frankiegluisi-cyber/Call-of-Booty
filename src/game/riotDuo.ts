@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from './config';
-import { ArmoryDoorSystem, isInsideArmory } from './armory';
+import { ArmoryDoorSystem, getRoomZone, isInsideArmory } from './armory';
 import { BarricadeSystem } from './barricades';
 import { CirclePushResult, resolveArenaMovement } from './state';
 
@@ -141,38 +141,62 @@ export function computeRiotInterceptGoal(
   rombies?: readonly RiotTauntRombieCandidate[],
   out: CirclePushResult = { x: 0, z: 0 }
 ): CirclePushResult {
-  const playerIn = isInsideArmory(playerX, playerZ);
-  const npcIn = isInsideArmory(npc.x, npc.z);
-  npc.isInsideArmory = npcIn;
+  const playerZone = getRoomZone(playerX, playerZ);
+  const npcZone = getRoomZone(npc.x, npc.z);
+  const playerIn = playerZone === 'armory';
+  npc.isInsideArmory = npcZone === 'armory';
   npc.doorClearanceMode = false;
 
-  const mainDoor = armory.doors[0];
-  if (playerIn !== npcIn && mainDoor && mainDoor.unlocked) {
-    const laneOffset = npc.flankSign * 0.22;
-    if (playerIn && !npcIn) {
-      if (Math.abs(npc.x - mainDoor.x) > 0.44 && npc.z > mainDoor.z + 0.3) {
-        out.x = mainDoor.x + laneOffset;
-        out.z = mainDoor.z + 0.95;
-      } else {
-        out.x = mainDoor.x + laneOffset;
-        out.z = mainDoor.z - 1.35;
-      }
-    } else {
-      if (Math.abs(npc.x - mainDoor.x) > 0.44 && npc.z < mainDoor.z - 0.3) {
-        out.x = mainDoor.x + laneOffset;
-        out.z = mainDoor.z - 0.95;
-      } else {
-        out.x = mainDoor.x + laneOffset;
-        out.z = mainDoor.z + 1.35;
+  if (playerZone !== npcZone) {
+    let targetDoor = armory.doors[0];
+    let bestDoorDistSq = Infinity;
+    for (let i = 0; i < armory.doors.length; i++) {
+      const d = armory.doors[i];
+      if (!d.unlocked) continue;
+      // Prefer door connecting either the player's room or the NPC's room
+      const matchesRoom =
+        d.targetRoom === playerZone ||
+        d.targetRoom === npcZone ||
+        (playerZone === 'exterior' || npcZone === 'exterior');
+      const dx = npc.x - d.x;
+      const dz = npc.z - d.z;
+      const dSq = dx * dx + dz * dz - (matchesRoom ? 100 : 0);
+      if (dSq < bestDoorDistSq) {
+        bestDoorDistSq = dSq;
+        targetDoor = d;
       }
     }
-    const doorDistSq = (npc.x - mainDoor.x) * (npc.x - mainDoor.x) + (npc.z - mainDoor.z) * (npc.z - mainDoor.z);
-    if (doorDistSq <= 2.8 * 2.8) {
-      npc.doorClearanceMode = true;
+    if (targetDoor && targetDoor.unlocked) {
+      const laneOffset = npc.flankSign * 0.22;
+      if (targetDoor.axis === 'x') {
+        const crossSign = playerZ >= targetDoor.z ? 1 : -1;
+        if (Math.abs(npc.x - targetDoor.x) > 0.44 && (npc.z - targetDoor.z) * crossSign < -0.3) {
+          out.x = targetDoor.x + laneOffset;
+          out.z = targetDoor.z - crossSign * 0.95;
+        } else {
+          out.x = targetDoor.x + laneOffset;
+          out.z = targetDoor.z + crossSign * 1.35;
+        }
+      } else {
+        const crossSign = playerX >= targetDoor.x ? 1 : -1;
+        if (Math.abs(npc.z - targetDoor.z) > 0.44 && (npc.x - targetDoor.x) * crossSign < -0.3) {
+          out.x = targetDoor.x - crossSign * 0.95;
+          out.z = targetDoor.z + laneOffset;
+        } else {
+          out.x = targetDoor.x + crossSign * 1.35;
+          out.z = targetDoor.z + laneOffset;
+        }
+      }
+      const doorDistSq =
+        (npc.x - targetDoor.x) * (npc.x - targetDoor.x) +
+        (npc.z - targetDoor.z) * (npc.z - targetDoor.z);
+      if (doorDistSq <= 2.8 * 2.8) {
+        npc.doorClearanceMode = true;
+      }
+      const rUse = npc.doorClearanceMode ? RIOT_DUO_CONFIG.doorClearanceRadius : RIOT_DUO_CONFIG.radius;
+      resolveArenaMovement(out.x, out.z, rUse, pierUnlocked, undefined, out);
+      return out;
     }
-    const rUse = npc.doorClearanceMode ? RIOT_DUO_CONFIG.doorClearanceRadius : RIOT_DUO_CONFIG.radius;
-    resolveArenaMovement(out.x, out.z, rUse, pierUnlocked, undefined, out);
-    return out;
   }
 
   const fwdX = -Math.sin(playerYaw);

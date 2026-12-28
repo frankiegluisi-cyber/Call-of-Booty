@@ -274,7 +274,7 @@ function pointBlockedByArena(
   pierUnlocked: boolean,
   windows: readonly ArmoryWindowState[] = []
 ): boolean {
-  const bounds = x > 17.5 && pierUnlocked ? CONFIG.PIER_BOUNDS : CONFIG.COURTYARD_BOUNDS;
+  const bounds = x > CONFIG.COURTYARD_BOUNDS.maxX && pierUnlocked ? CONFIG.PIER_BOUNDS : CONFIG.COURTYARD_BOUNDS;
   if (x - radius < bounds.minX || x + radius > bounds.maxX || z - radius < bounds.minZ || z + radius > bounds.maxZ) {
     return true;
   }
@@ -891,7 +891,7 @@ export class ObjectPools {
     const baseScale = r.archetype === 'quartermaster' ? 1.24 : r.archetype === 'cutthroat' ? 0.9 : 1.0;
     const shrink = r.isDying ? Math.max(0, 1 - r.dyingTimer / 0.35) : 1.0;
     const s = baseScale * shrink;
-    const sy = r.x > 17.5 ? 0.032 : 0.015;
+    const sy = r.x > CONFIG.COURTYARD_BOUNDS.maxX ? 0.032 : 0.015;
     _pos.set(r.x, sy, r.z);
     _scale.set(s, s, s);
     _mat4.compose(_pos, _shadowQuat, _scale);
@@ -1258,7 +1258,7 @@ export class ObjectPools {
     slot.damageTimer = 0.08;
     slot.emberTimer = 0.05;
     slot.mat.opacity = 0.78;
-    slot.mesh.position.set(x, x > 17.5 ? 0.048 : 0.032, z);
+    slot.mesh.position.set(x, x > CONFIG.COURTYARD_BOUNDS.maxX ? 0.048 : 0.032, z);
     slot.mesh.scale.setScalar(1);
     slot.mesh.visible = true;
   }

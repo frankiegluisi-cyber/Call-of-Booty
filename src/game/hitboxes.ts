@@ -370,18 +370,19 @@ export function raycastArenaObstacles(
     }
   }
 
-  // 2. Outer perimeter stone seawalls (North, South, West) + Armory roof slab
-  const tNorth = rayAabbIntersect(ox, oy, oz, dx, dy, dz, -21.7, 0, -21.7, 18.6, 2.7, -20.5, closest);
+  // 2. Outer perimeter stone seawalls (North, South, West) + Armory/Room A/Room B roof slabs
+  const cb = CONFIG.COURTYARD_BOUNDS;
+  const tNorth = rayAabbIntersect(ox, oy, oz, dx, dy, dz, cb.minX - 1.2, 0, cb.minZ - 1.2, cb.maxX + 1.2, 2.7, cb.minZ, closest);
   if (tNorth >= 0 && tNorth < closest) {
     closest = tNorth;
     surface = 'stone';
   }
-  const tSouth = rayAabbIntersect(ox, oy, oz, dx, dy, dz, -21.7, 0, 20.5, 18.6, 2.7, 21.7, closest);
+  const tSouth = rayAabbIntersect(ox, oy, oz, dx, dy, dz, cb.minX - 1.2, 0, cb.maxZ, cb.maxX + 1.2, 2.7, cb.maxZ + 1.2, closest);
   if (tSouth >= 0 && tSouth < closest) {
     closest = tSouth;
     surface = 'stone';
   }
-  const tWest = rayAabbIntersect(ox, oy, oz, dx, dy, dz, -21.7, 0, -21.7, -20.5, 2.7, 21.7, closest);
+  const tWest = rayAabbIntersect(ox, oy, oz, dx, dy, dz, cb.minX - 1.2, 0, cb.minZ - 1.2, cb.minX, 2.7, cb.maxZ + 1.2, closest);
   if (tWest >= 0 && tWest < closest) {
     closest = tWest;
     surface = 'stone';
@@ -397,6 +398,28 @@ export function raycastArenaObstacles(
   if (tRoof >= 0 && tRoof < closest) {
     closest = tRoof;
     surface = 'wood';
+  }
+  const ra = CONFIG.ROOM_A_BOUNDS;
+  const tRoofA = rayAabbIntersect(
+    ox, oy, oz, dx, dy, dz,
+    ra.minX - 0.2, ra.height, ra.minZ - 0.2,
+    ra.maxX, ra.height + 0.28, ra.maxZ + 0.2,
+    closest
+  );
+  if (tRoofA >= 0 && tRoofA < closest) {
+    closest = tRoofA;
+    surface = 'wood';
+  }
+  const rb = CONFIG.ROOM_B_BOUNDS;
+  const tRoofB = rayAabbIntersect(
+    ox, oy, oz, dx, dy, dz,
+    rb.minX, rb.height, rb.minZ - 0.2,
+    rb.maxX + 0.2, rb.height + 0.28, rb.maxZ + 0.2,
+    closest
+  );
+  if (tRoofB >= 0 && tRoofB < closest) {
+    closest = tRoofB;
+    surface = 'stone';
   }
 
   // 3. Arena obstacles (honoring shootable window cutouts)
