@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GUNPLAY_TUNING } from './tuning';
 
 export type HitmarkerKind = 'body' | 'head' | 'kill';
 
@@ -84,6 +85,7 @@ export class CrosshairAdsController {
   private hmTimer = 0;
   private hmDuration = 0.14;
   private hmColor = '#ffffff';
+  private hmStartScale = 1.08;
   private hmActive = false;
 
   // Spring-damped viewmodel recoil (decoupled from camera look)
@@ -197,7 +199,7 @@ export class CrosshairAdsController {
    * Call when weapon fires to kick crosshair bloom, spring-damped viewmodel recoil, and optional FOV punch.
    */
   public onWeaponFire(bloomMultiplier = 1, fovPunchDeg = 0): void {
-    const adsDamp = 1 - this.adsAlpha * 0.52;
+    const adsDamp = 1 - this.adsAlpha * GUNPLAY_TUNING.adsRecoilDamp;
     this.shotBloom = Math.min(
       this.profile.maxBloomPx,
       this.shotBloom + this.profile.shotBloomKickPx * bloomMultiplier * (1 - this.adsAlpha * 0.65)
@@ -222,17 +224,18 @@ export class CrosshairAdsController {
    * Distinct hitmarker flash: white for body, bright gold for headshot, crimson-gold for kill.
    */
   public triggerHitmarker(kind: HitmarkerKind): void {
-    this.hmDuration = kind === 'body' ? 0.12 : kind === 'head' ? 0.19 : 0.22;
+    const cfg = GUNPLAY_TUNING.hitmarker[kind];
+    this.hmDuration = cfg.durationS;
     this.hmTimer = this.hmDuration;
-    this.hmColor = kind === 'body' ? '#ffffff' : kind === 'head' ? '#ffd54f' : '#ff4a3d';
+    this.hmColor = cfg.color;
+    this.hmStartScale = cfg.startScale;
     this.hmActive = true;
 
     const el = this.dom.hitmarker;
     if (el) {
       el.style.color = this.hmColor;
       el.style.opacity = '1';
-      el.style.transform =
-        kind === 'body' ? 'scale(1.06)' : kind === 'head' ? 'scale(1.28)' : 'scale(1.36)';
+      el.style.transform = `scale(${this.hmStartScale})`;
     }
   }
 
@@ -359,7 +362,7 @@ export class CrosshairAdsController {
       } else if (el) {
         const t = this.hmTimer / this.hmDuration;
         el.style.opacity = t.toFixed(2);
-        const s = 0.92 + t * 0.24;
+        const s = 0.9 + t * (this.hmStartScale - 0.9);
         el.style.transform = `scale(${s.toFixed(3)})`;
       }
     }

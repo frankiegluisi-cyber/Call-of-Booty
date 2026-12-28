@@ -575,7 +575,7 @@ export class BarricadeSystem {
       return false;
     }
 
-    // Block overlap with static walls / shipping containers
+    // Block overlap with static walls / courtyard crates
     const pad = BARRICADE_CONFIG.width * 0.42;
     for (let i = 0; i < staticObstacles.length; i++) {
       const o = staticObstacles[i];

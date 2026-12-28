@@ -8,7 +8,6 @@ import {
   GLB_MODEL_URLS,
   GLB_SOURCE_FILENAMES,
   GLB_WEAPON_ASSIGNMENTS,
-  GLB_WORLD_PLACEMENTS,
   convertMaterialForPolicy,
   findMeshByNameOrSub,
   findObjectByName,
@@ -16,14 +15,22 @@ import {
   pinRootPositionXZ,
 } from './glbAssets';
 import { AssetFactory } from './assets';
-import { ALL_WEAPONS } from './config';
 
-test('All 7 GLB source files exist on disk and match GLB_MODEL_URLS keys', () => {
+const REMOVED_GLB_FILENAMES = [
+  'zombie (1).glb',
+  'modular_containers_and_barrells_pack_game_ready (1).glb',
+  'treasure_chest (1).glb',
+  'zombie_female_model (1).glb',
+  'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
+  'stylized_low_poly_botanic_pistol (1).glb',
+  'printstream_weapons_pack (1).glb',
+] as const;
+
+test('Only zombieSoldier GLB exists on disk and deleted GLBs are removed', () => {
   const urlKeys = Object.keys(GLB_MODEL_URLS).sort();
   const fileKeys = Object.keys(GLB_SOURCE_FILENAMES).sort();
-  assert.deepEqual(urlKeys, fileKeys);
-  assert.equal(urlKeys.length, 7);
-  assert.deepEqual(Object.keys(GLB_WORLD_PLACEMENTS), ['deagleDisplay']);
+  assert.deepEqual(urlKeys, ['zombieSoldier']);
+  assert.deepEqual(fileKeys, ['zombieSoldier']);
 
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   for (const key of fileKeys as Array<keyof typeof GLB_SOURCE_FILENAMES>) {
@@ -31,31 +38,27 @@ test('All 7 GLB source files exist on disk and match GLB_MODEL_URLS keys', () =>
     assert.equal(fs.existsSync(filePath), true, `Missing GLB file: ${filePath}`);
     assert.ok(fs.statSync(filePath).size > 1024, `GLB file unexpectedly empty: ${filePath}`);
   }
+  for (const removed of REMOVED_GLB_FILENAMES) {
+    const removedPath = path.join(repoRoot, removed);
+    assert.equal(fs.existsSync(removedPath), false, `Deleted GLB still exists on disk: ${removedPath}`);
+  }
 });
 
-test('Every weapon in ALL_WEAPONS maps to a valid GLB URL and mesh assignment', () => {
-  const validUrls = new Set<string>(Object.values(GLB_MODEL_URLS));
-  assert.equal(GLB_WEAPON_ASSIGNMENTS.flintlock.meshName, 'Object_9');
-  for (const weaponId of ALL_WEAPONS) {
-    const assign = GLB_WEAPON_ASSIGNMENTS[weaponId];
-    assert.ok(assign, `Missing GLB assignment for weapon: ${weaponId}`);
-    assert.ok(validUrls.has(assign.url), `Invalid GLB URL for ${weaponId}: ${assign.url}`);
-    assert.ok(assign.meshName.length > 0);
-    assert.ok(assign.lengthM > 0.1 && assign.lengthM < 1.2);
-  }
+test('GLB_WEAPON_ASSIGNMENTS is empty so procedural weapon rigs remain active', () => {
+  assert.equal(Object.keys(GLB_WEAPON_ASSIGNMENTS).length, 0);
 });
 
 test('findObjectByName and findMeshByNameOrSub match Three.js sanitized node names', () => {
   const root = new THREE.Group();
-  const container = new THREE.Group();
-  container.name = 'container002_322';
+  const crate = new THREE.Group();
+  crate.name = 'crate002_322';
   const headBone = new THREE.Object3D();
   headBone.name = 'mixamorigHead_06';
   const singleMesh = new THREE.Mesh();
   singleMesh.name = 'Object_9';
-  root.add(container, headBone, singleMesh);
+  root.add(crate, headBone, singleMesh);
 
-  assert.equal(findObjectByName(root, 'container.002_322'), container);
+  assert.equal(findObjectByName(root, 'crate.002_322'), crate);
   assert.equal(findObjectByName(root, 'mixamorig:Head_06'), headBone);
   assert.equal(findMeshByNameOrSub(root, 'Object_9'), singleMesh);
   assert.equal(findMeshByNameOrSub(root, 'unmatched_single_mesh_name'), singleMesh);

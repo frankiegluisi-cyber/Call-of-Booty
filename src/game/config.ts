@@ -31,7 +31,7 @@ export interface RectObstacle {
   minZ: number;
   maxZ: number;
   height: number;
-  kind: 'container' | 'crate' | 'debris' | 'railing' | 'perk' | 'armory';
+  kind: 'crate' | 'debris' | 'railing' | 'perk' | 'armory';
   requiresPierUnlocked?: boolean;
   blocksUntilPierUnlocked?: boolean;
   color?: number;
@@ -179,8 +179,6 @@ export const CONFIG = {
     SEA_WATER: 0x081a28,
     COBBLE: 0x2c333b,
     PLANK: 0x4e3927,
-    CONTAINER_RUST: 0x6e3124,
-    CONTAINER_TEAL: 0x234c54,
     CRATE_WOOD: 0x735233,
     CURSED_EMERALD: 0x3ef0a0,
     GOLD_DOUBLOON: 0xf4be42,
@@ -192,28 +190,6 @@ export const CONFIG = {
 
 
 export const ARENA_OBSTACLES: RectObstacle[] = [
-  // West cargo container lane (leaves 3.8m+ clear walkway around expanded Armory)
-  {
-    id: 'container_west',
-    minX: -18.5,
-    maxX: -13.8,
-    minZ: -5.5,
-    maxZ: 3.5,
-    height: 3.1,
-    kind: 'container',
-    color: CONFIG.COLORS.CONTAINER_RUST,
-  },
-  // North-East cargo container
-  {
-    id: 'container_ne',
-    minX: 11.2,
-    maxX: 16.4,
-    minZ: -17.5,
-    maxZ: -13.0,
-    height: 3.1,
-    kind: 'container',
-    color: CONFIG.COLORS.CONTAINER_TEAL,
-  },
   // South-East stacked crates
   {
     id: 'crates_se',

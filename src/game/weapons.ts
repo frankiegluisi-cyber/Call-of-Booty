@@ -220,6 +220,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
       stock: 'none',
     },
     fovPunch: 0.65,
+    knockback: 0.9,
   }),
 
   smg: createWeaponSpec({
@@ -274,6 +275,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
       foregrip: true,
     },
     fovPunch: 0.35,
+    knockback: 0.55,
   }),
 
   rifle: createWeaponSpec({
@@ -328,6 +330,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
       foregrip: true,
     },
     fovPunch: 0.55,
+    knockback: 1.0,
   }),
 
   shotgun: createWeaponSpec({
@@ -436,6 +439,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
       foregrip: true,
     },
     fovPunch: 0.65,
+    knockback: 1.25,
   }),
 
   sniper: createWeaponSpec({
@@ -664,6 +668,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
       stock: 'heavy_polymer',
     },
     fovPunch: 0.32,
+    knockback: 0.85,
   }),
 };
 

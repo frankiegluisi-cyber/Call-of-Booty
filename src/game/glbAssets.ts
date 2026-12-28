@@ -2,102 +2,29 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ARENA_OBSTACLES, CONFIG, WeaponId } from './config';
-import type { ArenaBuildResult, AssetFactory, WeaponViewmodelRig } from './assets';
+import { CONFIG, RombieArchetype, WeaponId } from './config';
+import type { ArenaBuildResult, AssetFactory, WeaponAttachPoints, WeaponViewmodelRig } from './assets';
 import type { ObjectPools } from './pools';
 
 export const DRACO_DECODER_PATH = '/draco/';
 
 export const GLB_MODEL_URLS = {
-  botanicPistol: '/models/botanic_pistol.glb',
-  printstreamWeapons: '/models/printstream_weapons.glb',
-  scifiWeapons: '/models/scifi_weapons.glb',
-  treasureChest: '/models/treasure_chest.glb',
   zombieSoldier: '/models/zombie_walk.glb',
-  zombieFemale: '/models/zombie_female.glb',
-  containersBarrels: '/models/containers_barrels.glb',
 } as const;
 
 export const GLB_SOURCE_FILENAMES: Record<keyof typeof GLB_MODEL_URLS, string> = {
-  botanicPistol: 'stylized_low_poly_botanic_pistol (1).glb',
-  printstreamWeapons: 'printstream_weapons_pack (1).glb',
-  scifiWeapons: 'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
-  treasureChest: 'treasure_chest (1).glb',
   zombieSoldier: 'animated_scary_zombie_walking_loop (1).glb',
-  zombieFemale: 'zombie_female_model (1).glb',
-  containersBarrels: 'modular_containers_and_barrells_pack_game_ready (1).glb',
 };
 
-export const GLB_WEAPON_ASSIGNMENTS: Record<
-  WeaponId,
-  { url: string; meshName: string; lengthM: number; rotateX?: number; rotateY?: number }
-> = {
-  flintlock: {
-    url: GLB_MODEL_URLS.botanicPistol,
-    meshName: 'Object_9',
-    lengthM: 0.3,
-    rotateY: Math.PI,
-  },
-  rifle: {
-    url: GLB_MODEL_URLS.printstreamWeapons,
-    meshName: 'm4a1_s_Printstream_M4A1-S_0',
-    lengthM: 0.68,
-    rotateY: Math.PI,
-  },
-  smg: {
-    url: GLB_MODEL_URLS.printstreamWeapons,
-    meshName: 'usp-s_Printstream_USP-S_0',
-    lengthM: 0.48,
-    rotateY: Math.PI,
-  },
-  raygun: {
-    url: GLB_MODEL_URLS.scifiWeapons,
-    meshName: 'Spacegun_27_Atlas_0',
-    lengthM: 0.38,
-    rotateX: -Math.PI / 2,
-    rotateY: Math.PI / 2,
-  },
-  shotgun: {
-    url: GLB_MODEL_URLS.scifiWeapons,
-    meshName: 'Spacegun_6_Atlas_0',
-    lengthM: 0.62,
-    rotateX: -Math.PI / 2,
-    rotateY: Math.PI / 2,
-  },
-  lmg: {
-    url: GLB_MODEL_URLS.scifiWeapons,
-    meshName: 'Spacegun_14_Atlas_0',
-    lengthM: 0.72,
-    rotateX: -Math.PI / 2,
-    rotateY: Math.PI / 2,
-  },
-  sniper: {
-    url: GLB_MODEL_URLS.scifiWeapons,
-    meshName: 'Spacegun_22_Atlas_0',
-    lengthM: 0.86,
-    rotateX: -Math.PI / 2,
-    rotateY: Math.PI / 2,
-  },
-  lavalauncher: {
-    url: GLB_MODEL_URLS.scifiWeapons,
-    meshName: 'Spacegun_7_Atlas_0',
-    lengthM: 0.6,
-    rotateX: -Math.PI / 2,
-    rotateY: Math.PI / 2,
-  },
-  chaingun: {
-    url: GLB_MODEL_URLS.scifiWeapons,
-    meshName: 'Spacegun_12_Atlas_0',
-    lengthM: 0.7,
-    rotateX: -Math.PI / 2,
-    rotateY: Math.PI / 2,
-  },
-};
+export interface GlbWeaponAssignment {
+  url: string;
+  meshName: string;
+  lengthM: number;
+  rotateX?: number;
+  rotateY?: number;
+}
 
-export const GLB_WORLD_PLACEMENTS = {
-  deagleDisplay: { x: 3.22, y: 1.07, z: -4.42, rotY: 0.55, lengthM: 0.34 },
-} as const;
+export const GLB_WEAPON_ASSIGNMENTS: Partial<Record<WeaponId, GlbWeaponAssignment>> = {};
 
 export type GlbMaterialRole = 'world' | 'weapon';
 
@@ -325,22 +252,6 @@ export interface GlbRuntimeStatus {
   worldSwapped: string[];
 }
 
-function normalizeGeometryForMerge(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone();
-  // Strip attributes outside position/normal/uv so mergeGeometries succeeds consistently
-  for (const attr of Object.keys(g.attributes)) {
-    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
-      g.deleteAttribute(attr);
-    }
-  }
-  if (!g.getAttribute('normal')) g.computeVertexNormals();
-  if (!g.getAttribute('uv')) {
-    const count = g.getAttribute('position').count;
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
-  }
-  return g;
-}
-
 export interface GlbIntegrationContext {
   assets: AssetFactory;
   arena: ArenaBuildResult;
@@ -469,7 +380,7 @@ export class GlbAssetManager {
     if (!srcMat) return null;
 
     const geo = this.trackGeo(src.geometry.clone());
-    // Strip skinning attributes if converting a rigged weapon (botanic pistol) to a static viewmodel
+    // Strip skinning attributes if converting a rigged weapon to a static viewmodel
     if (geo.getAttribute('skinIndex')) geo.deleteAttribute('skinIndex');
     if (geo.getAttribute('skinWeight')) geo.deleteAttribute('skinWeight');
     geo.computeBoundingBox();
@@ -496,145 +407,37 @@ export class GlbAssetManager {
     const finalCenter = new THREE.Vector3();
     finalBox.getCenter(finalCenter);
     holder.position.x -= finalCenter.x;
-    holder.position.y -= finalCenter.y;
-    holder.position.z -= finalCenter.z;
     return holder;
   }
 
-  private buildMergedStaticGroup(
-    root: THREE.Object3D,
-    role: GlbMaterialRole,
-    tintHex?: number
-  ): THREE.Group {
-    root.updateMatrixWorld(true);
-    const buckets = new Map<
-      string,
-      { mat: THREE.MeshLambertMaterial | THREE.MeshPhongMaterial; geos: THREE.BufferGeometry[] }
-    >();
-    const convertedMats = new Map<string, THREE.MeshLambertMaterial | THREE.MeshPhongMaterial>();
-
-    root.traverse((obj) => {
-      if (!(obj as THREE.Mesh).isMesh) return;
-      const mesh = obj as THREE.Mesh;
-      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      if (!srcMat) return;
-      let mat = convertedMats.get(srcMat.uuid);
-      if (!mat) {
-        mat = this.trackMat(convertMaterialForPolicy(srcMat, role, tintHex));
-        convertedMats.set(srcMat.uuid, mat);
-      }
-      const g = normalizeGeometryForMerge(mesh.geometry);
-      g.applyMatrix4(mesh.matrixWorld);
-      const bucket = buckets.get(mat.uuid) ?? { mat, geos: [] };
-      bucket.geos.push(g);
-      buckets.set(mat.uuid, bucket);
-    });
-
-    const group = new THREE.Group();
-    for (const { mat, geos } of buckets.values()) {
-      if (geos.length === 0) continue;
-      if (geos.length === 1) {
-        const m = new THREE.Mesh(this.trackGeo(geos[0]), mat);
-        group.add(m);
-        continue;
-      }
-      try {
-        const merged = mergeGeometries(geos, false);
-        for (const g of geos) g.dispose();
-        if (merged) {
-          group.add(new THREE.Mesh(this.trackGeo(merged), mat));
-        }
-      } catch {
-        for (const g of geos) {
-          group.add(new THREE.Mesh(this.trackGeo(g), mat));
-        }
-      }
-    }
-    return group;
-  }
-
-  private cloneSubObjectWorldBaked(
-    node: THREE.Object3D,
-    matCache: Map<string, THREE.MeshLambertMaterial>,
-    tintHex?: number
-  ): THREE.Group {
-    const out = new THREE.Group();
-    node.updateMatrixWorld(true);
-    const invParent = new THREE.Matrix4().copy(node.matrixWorld).invert();
-    const rel = new THREE.Matrix4();
-
-    node.traverse((obj) => {
-      if (!(obj as THREE.Mesh).isMesh) return;
-      const mesh = obj as THREE.Mesh;
-      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      if (!srcMat) return;
-      const key = `${srcMat.uuid}_${tintHex ?? 'none'}`;
-      let mat = matCache.get(key);
-      if (!mat) {
-        mat = this.trackMat(convertMaterialForPolicy(srcMat, 'world', tintHex)) as THREE.MeshLambertMaterial;
-        matCache.set(key, mat);
-      }
-      const g = this.trackGeo(mesh.geometry.clone());
-      rel.multiplyMatrices(invParent, mesh.matrixWorld);
-      g.applyMatrix4(rel);
-      out.add(new THREE.Mesh(g, mat));
-    });
-    return out;
+  private anchorWeaponToAttachPoints(model: THREE.Object3D, ap: WeaponAttachPoints): void {
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+    if (box.isEmpty()) return;
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    model.position.x -= center.x;
+    model.position.y += ap.opticMount.y - box.max.y;
+    const desiredDz = ap.muzzlePoint.z - box.min.z;
+    const maxRearZ = ap.rightHandIK.z + 0.12;
+    model.position.z += Math.min(desiredDz, maxRearZ - box.max.z);
   }
 
   public async loadAndIntegrateAll(ctx: GlbIntegrationContext): Promise<void> {
     const alive = () => !this.disposed && !ctx.isDisposed();
-    const recordWorld = (name: string) => {
-      if (!this.status.worldSwapped.includes(name)) {
-        this.status.worldSwapped.push(name);
-        this.publishStatus();
-      }
-    };
-
-    const tasks: Promise<void>[] = [
-      this.loadGltf(GLB_MODEL_URLS.botanicPistol).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateWeapons(ctx, { [GLB_MODEL_URLS.botanicPistol]: gltf }, null);
-      }),
-      this.loadGltf(GLB_MODEL_URLS.printstreamWeapons).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateWeapons(ctx, { [GLB_MODEL_URLS.printstreamWeapons]: gltf }, gltf);
-      }),
-      this.loadGltf(GLB_MODEL_URLS.scifiWeapons).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateWeapons(ctx, { [GLB_MODEL_URLS.scifiWeapons]: gltf }, null);
-      }),
-      this.loadGltf(GLB_MODEL_URLS.treasureChest).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateMysteryBoxChest(ctx.arena, gltf);
-        recordWorld('treasure_chest');
-      }),
-      this.loadGltf(GLB_MODEL_URLS.zombieSoldier).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateZombies(ctx.pools, gltf, null);
-      }),
-      this.loadGltf(GLB_MODEL_URLS.zombieFemale).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateZombies(ctx.pools, null, gltf);
-      }),
-      this.loadGltf(GLB_MODEL_URLS.containersBarrels).then((gltf) => {
-        if (!gltf || !alive()) return;
-        this.integrateContainersAndBarrels(ctx.arena, gltf);
-        recordWorld('containers_barrels');
-      }),
-    ];
-
-    await Promise.allSettled(tasks);
+    const gltf = await this.loadGltf(GLB_MODEL_URLS.zombieSoldier);
+    if (!gltf || !alive()) return;
+    this.integrateZombies(ctx.pools, gltf);
   }
 
-  private integrateWeapons(
+  protected integrateWeapons(
     ctx: GlbIntegrationContext,
-    weaponGltfs: Record<string, GLTF | null>,
-    printstreamGltf: GLTF | null
+    weaponGltfs: Record<string, GLTF | null>
   ): void {
     const ids = Object.keys(GLB_WEAPON_ASSIGNMENTS) as WeaponId[];
     for (const weaponId of ids) {
       const assign = GLB_WEAPON_ASSIGNMENTS[weaponId];
+      if (!assign) continue;
       const gltf = weaponGltfs[assign.url];
       if (!gltf) continue;
 
@@ -668,6 +471,7 @@ export class GlbAssetManager {
           assign.rotateY ?? 0
         );
         if (!built) return null;
+        this.anchorWeaponToAttachPoints(built, ap);
         const root = new THREE.Group();
         root.name = `weapon_${weaponId}_glb`;
         root.add(built);
@@ -688,10 +492,7 @@ export class GlbAssetManager {
 
       if (!liveRig) continue;
 
-      // Align rear-to-muzzle along the weapon's existing muzzlePoint anchor
-      const box = new THREE.Box3().setFromObject(model);
-      model.position.z += liveRig.attachPoints.muzzlePoint.z - box.min.z;
-      model.position.y += 0.015;
+      this.anchorWeaponToAttachPoints(model, liveRig.attachPoints);
 
       for (const child of liveRig.root.children) {
         if (child === liveRig.muzzleFlash || child.name.startsWith('attach_')) continue;
@@ -707,91 +508,55 @@ export class GlbAssetManager {
         this.publishStatus();
       }
     }
-
-    // Place the Printstream Desert Eagle as a display piece on the Armory Mercenary Contract Desk
-    if (printstreamGltf) {
-      const deagle = this.buildWeaponMeshFromGltf(
-        printstreamGltf,
-        'desert_eagle_Printstream_Deagle_0',
-        GLB_WORLD_PLACEMENTS.deagleDisplay.lengthM,
-        0,
-        Math.PI
-      );
-      if (deagle) {
-        const d = GLB_WORLD_PLACEMENTS.deagleDisplay;
-        deagle.position.set(d.x, d.y, d.z);
-        deagle.rotation.set(0, d.rotY, Math.PI / 2);
-        ctx.arena.group.add(deagle);
-        this.attachedObjects.push(deagle);
-      }
-    }
   }
 
-  private integrateMysteryBoxChest(arena: ArenaBuildResult, gltf: GLTF): void {
-    const chest = this.buildMergedStaticGroup(gltf.scene, 'world');
-    if (chest.children.length === 0) return;
-    chest.rotation.y = Math.PI / 2;
-    normalizeObjectToBox(chest, 1.08, 0.88, 1.72, 'bottom', true);
+  private integrateZombies(pools: ObjectPools, soldierGltf: GLTF | null): void {
+    if (!soldierGltf) return;
+    const baseSoldierMat = this.extractPrimaryMaterial(soldierGltf.scene, 'world');
+    if (!baseSoldierMat) return;
 
-    const mb = arena.mysteryBox;
-    if (mb.proceduralBodyMeshes) {
-      for (const m of mb.proceduralBodyMeshes) {
-        m.visible = false;
-        this.restoredMeshes.push(m);
-      }
-    }
-    mb.root.add(chest);
-    this.attachedObjects.push(chest);
-  }
+    const configureOpaqueMat = (mat: THREE.MeshLambertMaterial, tintHex: number) => {
+      mat.transparent = false;
+      mat.alphaTest = 0;
+      mat.opacity = 1;
+      mat.depthWrite = true;
+      mat.color.setHex(tintHex);
+      mat.emissive.setHex(0x000000);
+      mat.needsUpdate = true;
+      return mat;
+    };
 
-  private integrateZombies(
-    pools: ObjectPools,
-    soldierGltf: GLTF | null,
-    femaleGltf: GLTF | null
-  ): void {
-    const sampleSoldier = soldierGltf
-      ? this.extractPrimaryMaterial(soldierGltf.scene, 'world')
-      : null;
-    if (sampleSoldier) {
-      // Force yaku_zombie_material (exported with alphaMode: BLEND) to an opaque shared MeshLambertMaterial
-      sampleSoldier.transparent = false;
-      sampleSoldier.alphaTest = 0;
-      sampleSoldier.opacity = 1;
-      sampleSoldier.depthWrite = true;
-      sampleSoldier.color.setHex(0xffffff);
-      sampleSoldier.emissive.setHex(0x000000);
-      sampleSoldier.needsUpdate = true;
-    }
-    const sampleFemale = femaleGltf
-      ? this.extractPrimaryMaterial(femaleGltf.scene, 'world')
-      : null;
+    const archetypeTints: Record<RombieArchetype, number> = {
+      deckhand: 0xffffff,
+      cutthroat: 0xe6b0b0,
+      quartermaster: 0xb7a6cc,
+    };
+
+    // At most 3 shared opaque MeshLambertMaterial instances (one per archetype; zero per-slot cloning)
+    const archetypeMaterials: Record<RombieArchetype, THREE.MeshLambertMaterial> = {
+      deckhand: configureOpaqueMat(baseSoldierMat, archetypeTints.deckhand),
+      cutthroat: configureOpaqueMat(
+        this.trackMat(baseSoldierMat.clone()) as THREE.MeshLambertMaterial,
+        archetypeTints.cutthroat
+      ),
+      quartermaster: configureOpaqueMat(
+        this.trackMat(baseSoldierMat.clone()) as THREE.MeshLambertMaterial,
+        archetypeTints.quartermaster
+      ),
+    };
+
     const rawSoldierClip =
-      soldierGltf?.animations?.find((clip) => clip.name === 'mixamo.com' && clip.duration > 0.05) ??
-      soldierGltf?.animations?.find((clip) => clip.duration > 0.05) ??
+      soldierGltf.animations?.find((clip) => clip.name === 'mixamo.com' && clip.duration > 0.05) ??
+      soldierGltf.animations?.find((clip) => clip.duration > 0.05) ??
       null;
-    const soldierClip = rawSoldierClip ? pinRootPositionXZ(rawSoldierClip) : null;
-    const femaleClip = femaleGltf?.animations?.find((clip) => clip.duration > 0.05) ?? null;
+    const walkClip = rawSoldierClip ? pinRootPositionXZ(rawSoldierClip) : null;
 
     for (let i = 0; i < pools.rombies.length; i++) {
       const r = pools.rombies[i];
-      const isFemaleSlot = r.archetype === 'cutthroat';
-      const sourceGltf = isFemaleSlot ? femaleGltf : soldierGltf;
-      const baseMat = isFemaleSlot ? sampleFemale : sampleSoldier;
-      const walkClip = isFemaleSlot ? femaleClip : soldierClip;
-      if (!sourceGltf || !baseMat) continue;
       if (r.rig.glbRoot) continue;
 
-      const clone = SkeletonUtils.clone(sourceGltf.scene);
-      const coatTint = r.archetype === 'quartermaster' ? 0xb7a6cc : 0xffffff;
-      let slotMat: THREE.MeshLambertMaterial;
-      if (isFemaleSlot) {
-        slotMat = this.trackMat(baseMat.clone()) as THREE.MeshLambertMaterial;
-        slotMat.color.setHex(coatTint);
-        slotMat.emissive.setHex(0x000000);
-      } else {
-        // Share the single opaque MeshLambertMaterial across all male zombies (zero per-slot cloning)
-        slotMat = baseMat;
-      }
+      const clone = SkeletonUtils.clone(soldierGltf.scene);
+      const slotMat = archetypeMaterials[r.archetype];
 
       clone.traverse((obj) => {
         if (!(obj as THREE.Mesh).isMesh) return;
@@ -801,39 +566,34 @@ export class GlbAssetManager {
       });
 
       // Fallback only: if the soldier GLB lacks a walk clip, pose arms out of T-pose BEFORE measuring bounds
-      let headBone: THREE.Object3D | null = null;
-      if (!isFemaleSlot) {
-        if (!walkClip) {
-          const leftArm = findObjectByName(clone, 'LeftArm_09');
-          const rightArm = findObjectByName(clone, 'RightArm_033');
-          const leftFore = findObjectByName(clone, 'LeftForeArm_010');
-          const rightFore = findObjectByName(clone, 'RightForeArm_034');
-          if (leftArm) {
-            leftArm.rotation.order = 'YXZ';
-            leftArm.rotation.y -= 1.25;
-            leftArm.rotation.z -= 0.22;
-          }
-          if (rightArm) {
-            rightArm.rotation.order = 'YXZ';
-            rightArm.rotation.y += 1.25;
-            rightArm.rotation.z += 0.22;
-          }
-          if (leftFore) {
-            leftFore.rotation.y -= 0.25;
-            leftFore.rotation.z += 0.15;
-          }
-          if (rightFore) {
-            rightFore.rotation.y += 0.25;
-            rightFore.rotation.z -= 0.15;
-          }
+      if (!walkClip) {
+        const leftArm = findObjectByName(clone, 'LeftArm_09');
+        const rightArm = findObjectByName(clone, 'RightArm_033');
+        const leftFore = findObjectByName(clone, 'LeftForeArm_010');
+        const rightFore = findObjectByName(clone, 'RightForeArm_034');
+        if (leftArm) {
+          leftArm.rotation.order = 'YXZ';
+          leftArm.rotation.y -= 1.25;
+          leftArm.rotation.z -= 0.22;
         }
-        headBone = findObjectByName(clone, 'Head_06');
-      } else {
-        headBone = findObjectByName(clone, 'mixamorig:Head_06') ?? findObjectByName(clone, 'Head_06');
+        if (rightArm) {
+          rightArm.rotation.order = 'YXZ';
+          rightArm.rotation.y += 1.25;
+          rightArm.rotation.z += 0.22;
+        }
+        if (leftFore) {
+          leftFore.rotation.y -= 0.25;
+          leftFore.rotation.z += 0.15;
+        }
+        if (rightFore) {
+          rightFore.rotation.y += 0.25;
+          rightFore.rotation.z -= 0.15;
+        }
       }
+      const headBone = findObjectByName(clone, 'Head_06');
 
       // Scale strictly by height so T-pose arm span never under-scales zombies
-      const targetH = isFemaleSlot ? 1.72 : 1.78;
+      const targetH = r.archetype === 'cutthroat' ? 1.72 : 1.78;
       clone.updateMatrixWorld(true);
       const rawBox = new THREE.Box3().setFromObject(clone);
       if (rawBox.isEmpty()) {
@@ -876,10 +636,7 @@ export class GlbAssetManager {
       r.rig.glbRoot = wrap;
       r.rig.glbHeadBone = headBone;
       r.rig.glbMixer = mixer;
-      if (isFemaleSlot) {
-        r.rig.flashMaterial = slotMat;
-      }
-      r.rig.baseCoatColor = coatTint;
+      r.rig.baseCoatColor = archetypeTints[r.archetype];
 
       if (r.rig.proceduralMeshes) {
         for (const pm of r.rig.proceduralMeshes) {
@@ -902,163 +659,6 @@ export class GlbAssetManager {
     });
     if (!found) return null;
     return this.trackMat(convertMaterialForPolicy(found, role)) as THREE.MeshLambertMaterial;
-  }
-
-  private isValidReplacementGroup(obj: THREE.Object3D): boolean {
-    if (obj.children.length === 0) return false;
-    obj.updateMatrixWorld(true);
-    return !new THREE.Box3().setFromObject(obj).isEmpty();
-  }
-
-  private integrateContainersAndBarrels(arena: ArenaBuildResult, gltf: GLTF): void {
-    const matCache = new Map<string, THREE.MeshLambertMaterial>();
-    const containerNodes = [
-      findObjectByName(gltf.scene, 'container_320'),
-      findObjectByName(gltf.scene, 'container.002_322'),
-    ].filter(Boolean) as THREE.Object3D[];
-    const crateNode = findObjectByName(gltf.scene, 'Cube_334');
-    const barrelNode = findObjectByName(gltf.scene, 'Cylinder_328');
-
-    const slots = arena.glbSlots;
-    const containerTemplates = containerNodes
-      .map((n) => this.cloneSubObjectWorldBaked(n, matCache))
-      .filter((tpl) => this.isValidReplacementGroup(tpl));
-    const rawCrateTemplate = crateNode ? this.cloneSubObjectWorldBaked(crateNode, matCache) : null;
-    const crateTemplate =
-      rawCrateTemplate && this.isValidReplacementGroup(rawCrateTemplate) ? rawCrateTemplate : null;
-    const rawBarrelTemplate = barrelNode ? this.cloneSubObjectWorldBaked(barrelNode, matCache) : null;
-    const barrelTemplate =
-      rawBarrelTemplate && this.isValidReplacementGroup(rawBarrelTemplate) ? rawBarrelTemplate : null;
-
-    // 1. Replace Courtyard Cargo Containers matching exact obstacle AABBs
-    const containerObs = ARENA_OBSTACLES.filter((o) => o.kind === 'container');
-    containerObs.forEach((obs, idx) => {
-      const tpl = containerTemplates[idx % Math.max(1, containerTemplates.length)];
-      if (!tpl) return;
-      const w = obs.maxX - obs.minX;
-      const d = obs.maxZ - obs.minZ;
-      const cx = (obs.minX + obs.maxX) * 0.5;
-      const cz = (obs.minZ + obs.maxZ) * 0.5;
-      const clone = tpl.clone(true);
-      if (w > d) clone.rotation.y = Math.PI / 2;
-      normalizeObjectToBox(clone, w, obs.height, d, 'bottom', false);
-      clone.position.x += cx;
-      clone.position.z += cz;
-      if (!this.isValidReplacementGroup(clone)) return;
-
-      arena.group.add(clone);
-      this.attachedObjects.push(clone);
-
-      const oldMesh = slots?.containerMeshes[obs.id];
-      if (oldMesh) {
-        oldMesh.visible = false;
-        this.restoredMeshes.push(oldMesh);
-      }
-    });
-
-    // 2. Replace Static Courtyard Crates & Pier Cover Crates
-    if (crateTemplate) {
-      let staticCrateExpected = 0;
-      let staticCrateReplaced = 0;
-      let pierCrateExpected = 0;
-      let pierCrateReplaced = 0;
-
-      for (const obs of ARENA_OBSTACLES) {
-        if (obs.kind !== 'crate') continue;
-        if (obs.requiresPierUnlocked) pierCrateExpected += 1;
-        else staticCrateExpected += 1;
-
-        const w = obs.maxX - obs.minX;
-        const d = obs.maxZ - obs.minZ;
-        const cx = (obs.minX + obs.maxX) * 0.5;
-        const cz = (obs.minZ + obs.maxZ) * 0.5;
-
-        const baseClone = crateTemplate.clone(true);
-        normalizeObjectToBox(baseClone, w, obs.height, d, 'bottom', false);
-        baseClone.position.x += cx;
-        baseClone.position.z += cz;
-
-        const topClone = crateTemplate.clone(true);
-        topClone.rotation.y = 0.22;
-        normalizeObjectToBox(topClone, w * 0.45, 0.75, d * 0.45, 'bottom', false);
-        topClone.position.x += cx + w * 0.15;
-        topClone.position.y += obs.height;
-        topClone.position.z += cz - d * 0.12;
-
-        if (!this.isValidReplacementGroup(baseClone) || !this.isValidReplacementGroup(topClone)) {
-          continue;
-        }
-
-        const targetGroup = obs.requiresPierUnlocked ? arena.pierCoverGroup : arena.group;
-        targetGroup.add(baseClone, topClone);
-        this.attachedObjects.push(baseClone, topClone);
-
-        if (obs.requiresPierUnlocked) pierCrateReplaced += 1;
-        else staticCrateReplaced += 1;
-      }
-
-      if (slots?.staticCrateMesh && staticCrateExpected > 0 && staticCrateReplaced === staticCrateExpected) {
-        slots.staticCrateMesh.visible = false;
-        this.restoredMeshes.push(slots.staticCrateMesh);
-      }
-      if (slots && pierCrateExpected > 0 && pierCrateReplaced === pierCrateExpected) {
-        for (const oldPierCrate of slots.pierCrateMeshes) {
-          oldPierCrate.visible = false;
-          this.restoredMeshes.push(oldPierCrate);
-        }
-      }
-    }
-
-    // 3. Replace Pier Debris Gate barrels (and add dockside harbor barrel accents)
-    if (barrelTemplate) {
-      const debrisObs = ARENA_OBSTACLES.find((o) => o.kind === 'debris');
-      if (debrisObs && slots) {
-        const cx = (debrisObs.minX + debrisObs.maxX) * 0.5;
-        const cz = (debrisObs.minZ + debrisObs.maxZ) * 0.5;
-        const bCoords: [number, number][] = [
-          [cx - 0.35, cz - 1.4],
-          [cx + 0.25, cz + 1.5],
-        ];
-        const validBarrels: THREE.Object3D[] = [];
-        for (const [bx, bz] of bCoords) {
-          const bClone = barrelTemplate.clone(true);
-          normalizeObjectToBox(bClone, 0.85, 1.12, 0.85, 'bottom', true);
-          bClone.position.x += bx;
-          bClone.position.z += bz;
-          if (this.isValidReplacementGroup(bClone)) {
-            validBarrels.push(bClone);
-          }
-        }
-        if (validBarrels.length === bCoords.length) {
-          for (const bClone of validBarrels) {
-            arena.debrisGateGroup.add(bClone);
-            this.attachedObjects.push(bClone);
-          }
-          for (const oldBarrel of slots.debrisBarrelMeshes) {
-            oldBarrel.visible = false;
-            this.restoredMeshes.push(oldBarrel);
-          }
-        }
-      }
-
-      // Coastal corner barrel props (purely outside main kiting lanes)
-      const extraBarrels: [number, number, number][] = [
-        [-19.5, -15.5, 0.3],
-        [-19.4, 15.2, 1.1],
-        [16.3, 15.8, 0.8],
-        [34.2, -4.6, 0.4],
-      ];
-      for (const [bx, bz, ry] of extraBarrels) {
-        const bClone = barrelTemplate.clone(true);
-        bClone.rotation.y = ry;
-        normalizeObjectToBox(bClone, 0.82, 1.08, 0.82, 'bottom', true);
-        bClone.position.x += bx;
-        bClone.position.z += bz;
-        if (!this.isValidReplacementGroup(bClone)) continue;
-        arena.group.add(bClone);
-        this.attachedObjects.push(bClone);
-      }
-    }
   }
 
   public dispose(): void {

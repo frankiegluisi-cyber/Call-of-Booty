@@ -799,7 +799,8 @@ export function computeTouchLookDelta(
   deltaX: number,
   deltaY: number,
   isAds: boolean,
-  lookSensitivity: number
+  lookSensitivity: number,
+  adsSensitivityScale = 0.53
 ): { dYaw: number; dPitch: number } {
   if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) {
     return { dYaw: 0, dPitch: 0 };
@@ -809,7 +810,8 @@ export function computeTouchLookDelta(
   const speed = Math.hypot(clampedX, clampedY);
   // Gentle velocity acceleration: slow drags stay surgical, quick flicks turn swiftly
   const accel = 1 + Math.min(0.85, speed * 0.018);
-  const baseSens = isAds ? 0.0036 : 0.0068;
+  const clampedAdsScale = Math.max(0.15, Math.min(1.0, adsSensitivityScale));
+  const baseSens = isAds ? 0.0068 * clampedAdsScale : 0.0068;
   const mult = baseSens * lookSensitivity * accel;
   return {
     dYaw: -clampedX * mult,

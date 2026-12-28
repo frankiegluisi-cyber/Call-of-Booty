@@ -94,6 +94,7 @@ import {
 } from './armory';
 import { MERC_REPAIR_AWARDS_POINTS, MercenaryCompanion } from './mercenary';
 import { computeRiotBombZombieDamage, RIOT_DUO_CONFIG, RiotDuoSystem } from './riotDuo';
+import { GUNPLAY_TUNING } from './tuning';
 
 // Pre-allocated zero-GC scratch objects
 const _rayOrigin = new THREE.Vector3();
@@ -133,7 +134,7 @@ function getSurfaceSparkColor(surface: WorldSurfaceKind): number {
 const DEG_TO_RAD = Math.PI / 180;
 // Scales first-person viewmodel & local translations strictly inside PLAYER_RADIUS (0.55m)
 // with camera.near = 0.04 so barrels never clip through walls, doors, or barricades (0 extra passes)
-const VIEWMODEL_SCALE = 0.38;
+const VIEWMODEL_SCALE = GUNPLAY_TUNING.viewmodelScale;
 
 function buildAdsProfile(
   id: WeaponId,
@@ -800,7 +801,8 @@ export class GameEngine {
       deltaX,
       deltaY,
       this.state.isAds,
-      this.lookSensitivity
+      this.lookSensitivity,
+      WEAPONS[this.state.activeWeapon].adsSensitivityScale
     );
     this.yaw += dYaw;
     this.pitch = THREE.MathUtils.clamp(
@@ -1278,7 +1280,7 @@ export class GameEngine {
       this.triggerThrowGrenade();
     } else if ((e.code === 'KeyX' || e.code === 'KeyB') && !e.repeat) {
       this.triggerPlaceClaymore();
-    } else if (e.code === 'KeyQ') {
+    } else if (e.code === 'KeyQ' && !e.repeat) {
       this.adsHeld = !this.adsHeld;
     } else if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
       this.tryMeleeSlash();
@@ -2063,6 +2065,9 @@ export class GameEngine {
       isHeadshot && killed ? 16 : isHeadshot || killed ? 10 : isLimb ? 4 : 6,
       sparkHex
     );
+    if (isHeadshot) {
+      this.pools.spawnSparks(hitX, hitY, hitZ, 6, 0xfff3b0);
+    }
     if (!isMelee) {
       this.pools.spawnSparks(hitX, hitY, hitZ, 3, 0x8e1919);
     }
@@ -2073,10 +2078,15 @@ export class GameEngine {
         // Extra crimson-gold head-pop burst at skull height
         this.pools.spawnSparks(entity.x, 1.68, entity.z, 10, 0xff4d4d);
       }
+      if (!fromMercenary && !fromTurret) {
+        this.audio.playZombieDeath();
+      }
       this.state.kills += 1;
       this.state.waveKills += 1;
       if (fromMercenary) this.state.mercenaryKills += 1;
       if (isHeadshot && !fromMercenary) this.state.headshots += 1;
+    } else if (!fromMercenary && !fromTurret) {
+      this.audio.playZombieHurt(isHeadshot);
     }
     return { hit: true, killed, reward };
   }
@@ -2222,6 +2232,11 @@ export class GameEngine {
     const spec = WEAPONS[this.state.activeWeapon];
     const ammo = this.state.weaponAmmo[this.state.activeWeapon];
 
+    if (this.state.isReloading && this.state.reloadSeated) {
+      tryCancelWeaponReload(this.state);
+      this.pushHudSnapshot();
+    }
+
     if (
       this.state.isReloading ||
       this.state.fireCooldown > 0 ||
@@ -2270,7 +2285,7 @@ export class GameEngine {
     this.sustainedFireHeat = Math.min(1.0, this.sustainedFireHeat + (spec.semiAuto ? 0.14 : 0.1));
 
     // Spring-damped dual camera recoil kick (pitch climb + bounded yaw drift + heavy weapon roll)
-    const adsRecoilScale = 1 - adsAlpha * 0.36;
+    const adsRecoilScale = 1 - adsAlpha * GUNPLAY_TUNING.camAdsRecoilDamp;
     const heatScale = 1 + this.sustainedFireHeat * 0.28;
     const pitchKickRad = spec.recoilPitchDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
     const yawKickRad = (Math.random() - 0.5) * 2 * spec.recoilYawRangeDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
@@ -2288,7 +2303,7 @@ export class GameEngine {
         : 0.09;
     this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + traumaKick);
     this.crosshairAds.onWeaponFire(spec.semiAuto ? 1.2 : 0.82, spec.fovPunch ?? 0);
-    this.muzzleFlashDuration = 0.048;
+    this.muzzleFlashDuration = GUNPLAY_TUNING.muzzleFlashDurationS;
     this.muzzleFlashTimer = this.muzzleFlashDuration;
     this.slideActionTimer = spec.id === 'sniper' ? 0 : 0.095;
     if (spec.id === 'shotgun') {
@@ -2299,7 +2314,8 @@ export class GameEngine {
     const activeRig = this.viewmodels[this.state.activeWeapon];
     activeRig.muzzleFlash.visible = true;
     activeRig.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
-    activeRig.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.4);
+    const adsFlashScale = 1 - adsAlpha * (1 - GUNPLAY_TUNING.muzzleFlashAdsScale);
+    activeRig.muzzleFlash.scale.setScalar((0.85 + Math.random() * 0.35) * adsFlashScale);
     this.audio.playGunshot(spec.id);
 
     const pellets = spec.pelletCount;
@@ -2308,14 +2324,16 @@ export class GameEngine {
       spec.id === 'shotgun' ? CONFIG.SHOTGUN_MAX_HIT_POINT_TICKS : pellets * pierceCount;
     const knockbackMag = spec.knockback ?? 0;
 
-    // World-space muzzle tracer origin (blended slightly toward sightline center on ADS)
+    // World-space muzzle tracer origin (converges cleanly toward sightline center on ADS)
     activeRig.muzzleFlash.getWorldPosition(_muzzleWorld);
     _camEuler.set(this.pitch + this.camRecoilPitch, this.yaw + this.camRecoilYaw, 0, 'YXZ');
     _baseRayDir.set(0, 0, -1).applyEuler(_camEuler).normalize();
     if (adsAlpha > 0.05) {
-      const centerBlend = adsAlpha * 0.42;
+      const centerBlend = adsAlpha * GUNPLAY_TUNING.adsTracerConvergeBlend;
       _muzzleWorld.x += (this.camera.position.x + _baseRayDir.x * 0.65 - _muzzleWorld.x) * centerBlend;
-      _muzzleWorld.y += (this.camera.position.y + _baseRayDir.y * 0.65 - 0.05 - _muzzleWorld.y) * centerBlend;
+      _muzzleWorld.y +=
+        (this.camera.position.y + _baseRayDir.y * 0.65 - GUNPLAY_TUNING.adsTracerDropOffset - _muzzleWorld.y) *
+        centerBlend;
       _muzzleWorld.z += (this.camera.position.z + _baseRayDir.z * 0.65 - _muzzleWorld.z) * centerBlend;
     }
 
@@ -2907,13 +2925,16 @@ export class GameEngine {
       this.autoUnscopeTimer = Math.max(0, this.autoUnscopeTimer - dt);
     }
 
+    const activeSpec = WEAPONS[this.state.activeWeapon];
+    if (this.touchSprint && isMoving && !activeSpec.hasScopeOverlay) {
+      this.adsHeld = false;
+    }
+
     this.state.isAds =
       this.adsHeld &&
       !this.state.isReloading &&
       this.autoUnscopeTimer <= 0 &&
       this.meleeAnimTimer <= 0;
-
-    const activeSpec = WEAPONS[this.state.activeWeapon];
     if (this.dryFireCooldown > 0) {
       this.dryFireCooldown = Math.max(0, this.dryFireCooldown - dt);
     }

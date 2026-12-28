@@ -113,7 +113,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.022, -0.05, -0.21],
     [0.015, -0.065, 0.065],
     [0.21, -0.21, -0.37],
-    [0.0, -0.094, -0.25]
+    [0.0, -0.094, -0.30]
   ),
   rifle: makeAttachPoints(
     [0, 0.034, -0.62],
@@ -123,7 +123,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.022, -0.05, -0.25],
     [0.015, -0.065, 0.065],
     [0.22, -0.22, -0.38],
-    [0.0, -0.104, -0.26]
+    [0.0, -0.104, -0.32]
   ),
   shotgun: makeAttachPoints(
     [0, 0.044, -0.63],
@@ -133,7 +133,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.025, -0.02, -0.28],
     [0.015, -0.055, 0.08],
     [0.22, -0.22, -0.37],
-    [0.0, -0.086, -0.27]
+    [0.0, -0.086, -0.35]
   ),
   lmg: makeAttachPoints(
     [0, 0.038, -0.7],
@@ -143,7 +143,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.028, -0.055, -0.27],
     [0.016, -0.07, 0.075],
     [0.24, -0.24, -0.38],
-    [0.0, -0.112, -0.25]
+    [0.0, -0.112, -0.34]
   ),
   sniper: makeAttachPoints(
     [0, 0.04, -0.83],
@@ -153,7 +153,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.025, -0.02, -0.3],
     [0.016, -0.055, 0.085],
     [0.22, -0.22, -0.38],
-    [0.0, -0.102, -0.22]
+    [0.0, -0.102, -0.32]
   ),
   raygun: makeAttachPoints(
     [0, 0.042, -0.36],
@@ -163,7 +163,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.02, -0.055, 0.04],
     [0.015, -0.06, 0.06],
     [0.21, -0.21, -0.37],
-    [0.0, -0.086, -0.26]
+    [0.0, -0.086, -0.30]
   ),
   lavalauncher: makeAttachPoints(
     [0, 0.045, -0.57],
@@ -173,7 +173,7 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [-0.03, -0.03, -0.24],
     [0.016, -0.055, 0.08],
     [0.23, -0.23, -0.37],
-    [0.0, -0.112, -0.27]
+    [0.0, -0.112, -0.34]
   ),
   chaingun: makeAttachPoints(
     [0, 0.015, -0.68],
@@ -197,7 +197,6 @@ export interface MysteryBoxVisual {
 }
 
 export interface ArenaGlbSlots {
-  containerMeshes: Record<string, THREE.Mesh>;
   staticCrateMesh: THREE.Mesh | null;
   pierCrateMeshes: THREE.Object3D[];
   debrisBarrelMeshes: THREE.Object3D[];
@@ -804,6 +803,11 @@ export class AssetFactory {
       grip.rotation.x = 0.28;
       root.add(grip);
 
+      const mag = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.095, 0.048)), steelMat);
+      mag.position.set(0, -0.072, 0.052);
+      mag.rotation.x = 0.28;
+      root.add(mag);
+
       const frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.036, 0.23)), brassMat);
       frame.position.set(0, 0.012, -0.035);
       root.add(frame);
@@ -867,20 +871,22 @@ export class AssetFactory {
         anchors,
         slideOrBolt: slide,
         slideBaseZ: -0.055,
+        magMesh: mag,
+        magBaseY: -0.072,
       };
     }
 
     if (weaponId === 'smg') {
       // Corsair SMG: skeleton stock, brass receiver, suppressor, drum mag, foregrip, Reflex Red-Dot optic
-      const stockTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.018, 0.19)), darkMetalMat);
-      stockTop.position.set(0, 0.025, 0.17);
+      const stockTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.018, 0.12)), darkMetalMat);
+      stockTop.position.set(0, 0.025, 0.10);
       root.add(stockTop);
-      const stockBot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.18)), darkMetalMat);
-      stockBot.position.set(0, -0.028, 0.165);
+      const stockBot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.12)), darkMetalMat);
+      stockBot.position.set(0, -0.028, 0.10);
       stockBot.rotation.x = -0.12;
       root.add(stockBot);
       const buttPad = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.085, 0.022)), darkMetalMat);
-      buttPad.position.set(0, -0.005, 0.26);
+      buttPad.position.set(0, -0.005, 0.155);
       root.add(buttPad);
 
       const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.07, 0.078, 0.27)), brassMat);
@@ -971,8 +977,8 @@ export class AssetFactory {
 
     if (weaponId === 'rifle') {
       // Corsair Assault Rifle: carbine stock, picatinny rail, curved extended mag, foregrip, muzzle brake, Holo optic
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.1, 0.23)), woodMat);
-      stock.position.set(0, -0.016, 0.185);
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.1, 0.14)), woodMat);
+      stock.position.set(0, -0.016, 0.105);
       root.add(stock);
 
       const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.066, 0.08, 0.31)), steelMat);
@@ -1073,8 +1079,8 @@ export class AssetFactory {
 
     if (weaponId === 'shotgun') {
       // Blunderbuss Shotgun: heavy walnut stock, brass receiver, flared brass bell muzzle, pump forend, rib iron sight
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.25)), woodMat);
-      stock.position.set(0, -0.032, 0.175);
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.14)), woodMat);
+      stock.position.set(0, -0.032, 0.10);
       stock.rotation.x = 0.14;
       root.add(stock);
 
@@ -1149,8 +1155,8 @@ export class AssetFactory {
 
     if (weaponId === 'lmg') {
       // Harbor Saw LMG: boxy receiver, green belt ammo box + brass belt links, ventilated shroud, fluted barrel, ACOG optic
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.23)), darkMetalMat);
-      stock.position.set(0, -0.012, 0.2);
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.115, 0.13)), darkMetalMat);
+      stock.position.set(0, -0.012, 0.115);
       root.add(stock);
 
       const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.092, 0.096, 0.34)), steelMat);
@@ -1269,12 +1275,12 @@ export class AssetFactory {
 
     if (weaponId === 'sniper') {
       // Kraken Sniper Rifle: marksman stock, bolt handle knob, long fluted barrel, brake, brass/steel sniper scope
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.105, 0.34)), woodMat);
-      stock.position.set(0, -0.02, 0.14);
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.105, 0.22)), woodMat);
+      stock.position.set(0, -0.02, 0.065);
       root.add(stock);
 
-      const cheekRest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.058, 0.028, 0.14)), darkMetalMat);
-      cheekRest.position.set(0, 0.042, 0.15);
+      const cheekRest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.058, 0.028, 0.12)), darkMetalMat);
+      cheekRest.position.set(0, 0.042, 0.10);
       root.add(cheekRest);
 
       const chassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.064, 0.075, 0.32)), steelMat);
@@ -1446,8 +1452,8 @@ export class AssetFactory {
       // Magma Mortar: heavy iron launcher tube, brass bands, glowing molten core, clean open U-channel front post
       const lavaGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff6a1a }));
 
-      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.11, 0.22)), woodMat);
-      stock.position.set(0, -0.02, 0.18);
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.068, 0.11, 0.13)), woodMat);
+      stock.position.set(0, -0.02, 0.105);
       root.add(stock);
 
       const tube = new THREE.Mesh(
@@ -1490,7 +1496,7 @@ export class AssetFactory {
       lavaEarR.position.set(0.016, 0.109, -0.4);
       root.add(lavaEarR);
       const lavaFrontPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.0045, 0.016, 0.008)), lavaGlowMat);
-      lavaFrontPost.position.set(0, 0.105, -0.4);
+      lavaFrontPost.position.set(0, 0.108, -0.4);
       root.add(lavaFrontPost);
 
       const lavaFlashMat = this.trackMat(
@@ -1712,7 +1718,6 @@ export class AssetFactory {
     const debrisGateGroup = new THREE.Group();
     const pierCoverGroup = new THREE.Group();
     const glbSlots: ArenaGlbSlots = {
-      containerMeshes: {},
       staticCrateMesh: null,
       pierCrateMeshes: [],
       debrisBarrelMeshes: [],
@@ -1743,24 +1748,7 @@ export class AssetFactory {
       const cx = (obs.minX + obs.maxX) * 0.5;
       const cz = (obs.minZ + obs.maxZ) * 0.5;
 
-      if (obs.kind === 'container') {
-        const contMat = this.trackMat(
-          new THREE.MeshLambertMaterial({
-            color: obs.color ?? CONFIG.COLORS.CONTAINER_RUST,
-            flatShading: true,
-          })
-        );
-        const body = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w, obs.height, d)), contMat);
-        body.position.set(cx, obs.height * 0.5, cz);
-        group.add(body);
-        collidableMeshes.push(body);
-        glbSlots.containerMeshes[obs.id] = body;
-
-        // Batch top steel trim beam into merged stone/steel geometry
-        const trimGeo = new THREE.BoxGeometry(w + 0.08, 0.18, d + 0.08);
-        trimGeo.translate(cx, obs.height - 0.08, cz);
-        stoneWallParts.push(trimGeo);
-      } else if (obs.kind === 'armory') {
+      if (obs.kind === 'armory') {
         if (obs.id === 'armory_ammo_crate') {
           // Brass-trimmed steel $250 Ammo Refill Box base in NW interior corner
           pushColoredBox(armoryParts, w, obs.height * 0.78, d, cx, obs.height * 0.39, cz, 0x2d4a36);

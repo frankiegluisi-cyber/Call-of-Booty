@@ -1,4 +1,5 @@
 import { ARENA_OBSTACLES, CONFIG, ROMBIE_SPAWN_POINTS } from './config';
+import { GUNPLAY_TUNING } from './tuning';
 import {
   ArmoryDoorSystem,
   ArmoryDoorState,
@@ -1009,10 +1010,14 @@ export class RombieAI {
     knockbackX = 0,
     knockbackZ = 0
   ): void {
+    const kbMag = Math.hypot(knockbackX, knockbackZ);
     entity.hitFlashTimer = 0.09;
-    entity.staggerTimer = 0.18;
-    entity.staggerPitch = isHeadshot ? -0.34 : -0.2;
-    entity.staggerRoll = (entity.index % 2 === 0 ? 1 : -1) * (isHeadshot ? 0.22 : 0.12);
+    entity.staggerTimer = Math.min(0.28, 0.16 + kbMag * 0.02);
+    const basePitch = isHeadshot ? -0.34 : -0.2;
+    entity.staggerPitch = Math.max(-0.55, basePitch - kbMag * GUNPLAY_TUNING.knockbackStaggerScale);
+    entity.staggerRoll =
+      (entity.index % 2 === 0 ? 1 : -1) *
+      Math.min(0.32, (isHeadshot ? 0.22 : 0.12) + kbMag * 0.015);
     if (knockbackX !== 0 || knockbackZ !== 0) {
       entity.vx += knockbackX;
       entity.vz += knockbackZ;

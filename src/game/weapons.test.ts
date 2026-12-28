@@ -29,9 +29,10 @@ import {
   stepWeaponReload,
   tryCancelWeaponReload,
 } from './state';
-import { DEFAULT_WEAPON_ATTACH_POINTS, RombieRig } from './assets';
+import { AssetFactory, DEFAULT_WEAPON_ATTACH_POINTS, RombieRig } from './assets';
 import { AudioEngine } from './audio';
 import { ObjectPools } from './pools';
+import { GUNPLAY_TUNING } from './tuning';
 
 function makeTarget(id: number, x: number, z: number, scale = 1): HitboxTarget {
   return {
@@ -297,13 +298,53 @@ test('Standardized GLB WeaponAttachPoints exist for all 9 weapons with muzzle, e
   }
 });
 
-test('AudioEngine Step 4 gunshot tail, headshot/body hit, and surface impact APIs run safely', () => {
+test('All 9 procedural weapon viewmodels clear camera.near in ADS with zero rear clipping', () => {
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => ({
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        fillStyle: '',
+        fillRect: () => {},
+      }),
+    }),
+  };
+
+  const factory = new AssetFactory(1);
+  try {
+    for (const id of ALL_WEAPONS) {
+      const rig = factory.createWeaponViewmodel(id);
+      const ap = DEFAULT_WEAPON_ATTACH_POINTS[id];
+      rig.root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(rig.root);
+      const rearWorldZ = (ap.adsPos[2] + box.max.z) * GUNPLAY_TUNING.viewmodelScale;
+      assert.ok(
+        rearWorldZ < -GUNPLAY_TUNING.cameraNearM,
+        `${id} rearWorldZ (${rearWorldZ.toFixed(4)}) must be < -cameraNearM (-${GUNPLAY_TUNING.cameraNearM})`
+      );
+    }
+  } finally {
+    factory.dispose();
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = prevDoc;
+  }
+});
+
+test('AudioEngine Step 4 gunshot tail, headshot/body hit, zombie groans, volume/mute, and surface impact APIs run safely', () => {
   const audio = new AudioEngine();
+  audio.setMasterVolume(0.75);
+  assert.equal(audio.getMasterVolume(), 0.75);
+  audio.setMuted(false);
   for (const id of ALL_WEAPONS) {
     audio.playGunshot(id);
   }
   audio.playHeadshotDing();
   audio.playBodyHit();
+  audio.playZombieHurt(false);
+  audio.playZombieHurt(true);
+  audio.playZombieDeath();
   audio.playSurfaceImpact('wood');
   audio.playSurfaceImpact('metal');
   audio.playSurfaceImpact('stone');

@@ -151,6 +151,13 @@ test('Touch look scales by sensitivity, slows in ADS, and accelerates fast flick
 
   const doubleSens = computeTouchLookDelta(10, 0, false, 2.0);
   assert.ok(Math.abs(doubleSens.dYaw - hipSlow.dYaw * 2) < 1e-6);
+
+  const sniperAds = computeTouchLookDelta(10, 0, true, 1.0, 0.28);
+  const flintAds = computeTouchLookDelta(10, 0, true, 1.0, 0.54);
+  const shotgunAds = computeTouchLookDelta(10, 0, true, 1.0, 0.56);
+  assert.ok(Math.abs(sniperAds.dYaw) < Math.abs(flintAds.dYaw));
+  assert.ok(Math.abs(flintAds.dYaw) < Math.abs(shotgunAds.dYaw));
+  assert.ok(Math.abs(sniperAds.dYaw / flintAds.dYaw - 0.28 / 0.54) < 1e-6);
 });
 
 test('Open-screen touch gesture handles quick tap, drag-to-look without misfire, hold-to-fire, and double-tap hold', () => {
