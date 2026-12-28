@@ -95,6 +95,16 @@ import {
 import { MERC_REPAIR_AWARDS_POINTS, MercenaryCompanion } from './mercenary';
 import { computeRiotBombZombieDamage, RIOT_DUO_CONFIG, RiotDuoSystem } from './riotDuo';
 import { GUNPLAY_TUNING } from './tuning';
+import {
+  GamepadActionState,
+  GamepadAdapter,
+  InputSource,
+  loadGamepadDeadzoneSetting,
+  loadGamepadEnabledSetting,
+  saveGamepadDeadzoneSetting,
+  saveGamepadEnabledSetting,
+  shouldShowTouchControls,
+} from './gamepad';
 
 // Pre-allocated zero-GC scratch objects
 const _rayOrigin = new THREE.Vector3();
@@ -310,6 +320,20 @@ export class GameEngine {
   private playerWindowRepair: PlayerWindowRepairState = createPlayerWindowRepairState();
   private lastHudSnapshot: HudSnapshot | null = null;
 
+  // GameSir Galileo G8 / G8+ Gamepad Adapter & seamless input-source state
+  private gamepad!: GamepadAdapter;
+  private lastInputSource: InputSource = 'desktop';
+  private gamepadMoveX = 0;
+  private gamepadMoveY = 0;
+  private gamepadAdsHeld = false;
+  private gamepadFireHeld = false;
+  private gamepadFireJustPressed = false;
+  private gamepadSprintHeld = false;
+  private gamepadSprintLatched = false;
+  private gamepadInteractHeld = false;
+  private isCrouching = false;
+  private crouchAlpha = 0;
+
   // Step 4: Sniper Scope, Hold-Breath & Bolt-Action state (zero per-frame GC)
   private holdBreath: HoldBreathState = createHoldBreathState();
   private sniperAutoUnscope = false;
@@ -350,6 +374,8 @@ export class GameEngine {
   private boundPointerLockChange: () => void;
   private boundBlur: () => void;
   private boundVisibilityChange: () => void;
+  private boundTouchStartFallback: () => void;
+  private boundPointerDownFallback: (e: PointerEvent) => void;
 
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.container = container;
@@ -366,6 +392,7 @@ export class GameEngine {
     this.forceTouchMode = forceTouch;
     this.isTouchDevice = hasTouch;
     this.controlMode = resolveInitialControlMode(forceTouch, hasTouch, hasCoarsePointer);
+    this.lastInputSource = this.controlMode === 'touch' ? 'touch' : 'desktop';
     this.autoSteadyScope = this.controlMode === 'touch';
     this.isPortrait = window.innerHeight > window.innerWidth;
 
@@ -543,6 +570,14 @@ export class GameEngine {
     this.boundVisibilityChange = () => {
       if (document.hidden) this.clearInputs();
     };
+    this.boundTouchStartFallback = () => {
+      this.onTouchActivityDetected();
+    };
+    this.boundPointerDownFallback = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        this.onTouchActivityDetected();
+      }
+    };
 
     window.addEventListener('resize', this.boundResize);
     window.visualViewport?.addEventListener('resize', this.boundResize);
@@ -559,6 +594,21 @@ export class GameEngine {
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     window.addEventListener('blur', this.boundBlur);
     document.addEventListener('visibilitychange', this.boundVisibilityChange);
+    window.addEventListener('touchstart', this.boundTouchStartFallback, { passive: true });
+    window.addEventListener('pointerdown', this.boundPointerDownFallback, { passive: true });
+
+    // Initialize decoupled Gamepad API adapter (GameSir Galileo G8 / G8+ & standard controllers)
+    this.gamepad = new GamepadAdapter({
+      enabled: loadGamepadEnabledSetting(),
+      deadzone: loadGamepadDeadzoneSetting(),
+      onConnectionChange: (connected) => {
+        if (!connected) {
+          this.clearGamepadInputs();
+        }
+        this.pushHudSnapshot();
+      },
+    });
+    this.gamepad.attach(window, document);
 
     // Load & integrate all downloaded .glb assets asynchronously (procedural fallback remains active immediately)
     if (typeof window !== 'undefined' && typeof fetch === 'function') {
@@ -739,6 +789,11 @@ export class GameEngine {
     this.controlMode = mode;
     if (mode === 'touch') {
       this.exitPointerLockSafe();
+      if (this.lastInputSource === 'desktop') {
+        this.lastInputSource = 'touch';
+      }
+    } else if (this.lastInputSource === 'touch') {
+      this.lastInputSource = 'desktop';
     }
     this.clearInputs();
     this.syncBodyState();
@@ -853,6 +908,317 @@ export class GameEngine {
   public toggleAutoSteadyScope(): void {
     this.autoSteadyScope = !this.autoSteadyScope;
     this.pushHudSnapshot();
+  }
+
+  public toggleGamepadEnabled(): void {
+    this.setGamepadEnabled(!this.gamepad.isEnabled());
+  }
+
+  public setGamepadEnabled(enabled: boolean): void {
+    saveGamepadEnabledSetting(enabled);
+    this.gamepad.setEnabled(enabled);
+    if (!enabled) {
+      this.clearGamepadInputs();
+    }
+    this.pushHudSnapshot();
+  }
+
+  public setGamepadDeadzone(value: number): void {
+    this.gamepad.setDeadzone(value);
+    saveGamepadDeadzoneSetting(this.gamepad.getDeadzone());
+    this.pushHudSnapshot();
+  }
+
+  private onTouchActivityDetected(): void {
+    this.lastTouchInputMs = performance.now();
+    if (this.lastInputSource !== 'touch') {
+      this.lastInputSource = 'touch';
+      this.pushHudSnapshot();
+    }
+  }
+
+  private clearGamepadInputs(): void {
+    this.gamepadMoveX = 0;
+    this.gamepadMoveY = 0;
+    this.gamepadAdsHeld = false;
+    this.gamepadFireHeld = false;
+    this.gamepadFireJustPressed = false;
+    this.gamepadSprintHeld = false;
+    this.gamepadSprintLatched = false;
+    this.gamepadInteractHeld = false;
+  }
+
+  private cycleOwnedWeapon(step: 1 | -1): void {
+    const owned = this.state.ownedWeapons;
+    if (owned.length <= 1) return;
+    const idx = owned.indexOf(this.state.activeWeapon);
+    const nextIdx = (idx + step + owned.length) % owned.length;
+    this.switchWeapon(owned[nextIdx]);
+  }
+
+  private handleGamepadMenuNavigation(gp: GamepadActionState): void {
+    const titleSettingsEl = document.querySelector<HTMLElement>('[data-testid="title-settings-modal"]');
+    const activeContainer =
+      titleSettingsEl ??
+      (this.state.phase === 'paused'
+        ? document.querySelector<HTMLElement>('[data-testid="pause-modal"]')
+        : this.state.phase === 'gameover'
+        ? document.querySelector<HTMLElement>('[data-testid="gameover-modal"]')
+        : document.querySelector<HTMLElement>('[data-testid="title-screen"]'));
+
+    if (titleSettingsEl) {
+      if (gp.uiCancel.pressed || gp.back.pressed || gp.pause.pressed) {
+        const closeBtn = titleSettingsEl.querySelector<HTMLButtonElement>('[data-testid="close-title-settings"]');
+        closeBtn?.click();
+        return;
+      }
+    } else if (this.state.phase === 'paused') {
+      if (gp.pause.pressed || gp.uiCancel.pressed || gp.back.pressed) {
+        this.resumeGame();
+        return;
+      }
+    } else if (this.state.phase === 'gameover') {
+      if (gp.uiCancel.pressed || gp.back.pressed) {
+        this.returnToTitle();
+        return;
+      }
+    } else if (this.state.phase === 'title') {
+      if (gp.pause.pressed) {
+        this.startGame();
+        return;
+      }
+    }
+
+    if (!activeContainer) return;
+
+    const focusables = Array.from(
+      activeContainer.querySelectorAll<HTMLElement>('button:not([disabled]), input[type="range"]:not([disabled])')
+    );
+    if (focusables.length === 0) return;
+
+    const activeEl = document.activeElement as HTMLElement | null;
+    const currentIdx = activeEl ? focusables.indexOf(activeEl) : -1;
+
+    // Horizontal adjustment on focused range slider (sensitivity / deadzone)
+    if (
+      currentIdx >= 0 &&
+      activeEl instanceof HTMLInputElement &&
+      activeEl.type === 'range' &&
+      (gp.navLeft || gp.navRight)
+    ) {
+      const dir = gp.navRight ? 1 : -1;
+      if (activeEl.id === 'look-sens-slider' || activeEl.dataset.testid === 'look-sens-slider') {
+        this.setLookSensitivity(this.lookSensitivity + dir * 0.1);
+      } else if (activeEl.dataset.testid === 'gamepad-deadzone-slider') {
+        this.setGamepadDeadzone(this.gamepad.getDeadzone() + dir * 0.01);
+      }
+      return;
+    }
+
+    const navDelta = gp.navDown || gp.navRight ? 1 : gp.navUp || gp.navLeft ? -1 : 0;
+    if (navDelta !== 0) {
+      const nextIdx =
+        currentIdx < 0
+          ? 0
+          : (currentIdx + navDelta + focusables.length) % focusables.length;
+      focusables[nextIdx].focus();
+    }
+
+    if (gp.uiConfirm.pressed) {
+      if (currentIdx >= 0 && focusables[currentIdx] instanceof HTMLButtonElement) {
+        (focusables[currentIdx] as HTMLButtonElement).click();
+      } else if (this.state.phase === 'title' && !titleSettingsEl) {
+        this.startGame();
+      } else if (this.state.phase === 'paused') {
+        this.resumeGame();
+      } else if (this.state.phase === 'gameover') {
+        this.startGame();
+      }
+    }
+  }
+
+  private stepGamepadInput(dt: number): void {
+    const gp = this.gamepad.poll(dt * 1000);
+    if (!this.gamepad.isEnabled() || !this.gamepad.isConnected()) {
+      this.clearGamepadInputs();
+      return;
+    }
+
+    if (gp.hasActiveInput && this.lastInputSource !== 'gamepad') {
+      this.lastInputSource = 'gamepad';
+      this.pushHudSnapshot();
+    }
+
+    if (this.state.phase !== 'playing') {
+      this.clearGamepadInputs();
+      this.handleGamepadMenuNavigation(gp);
+      return;
+    }
+
+    if (this.isPortrait && (this.isTouchDevice || this.controlMode === 'touch')) {
+      this.clearGamepadInputs();
+      return;
+    }
+
+    // Menu / Pause button (buttons[9])
+    if (gp.pause.pressed) {
+      if (this.barricades.isPlacing()) {
+        this.barricades.cancelPlacement();
+        this.pushHudSnapshot();
+      } else {
+        this.pauseGame();
+      }
+      return;
+    }
+
+    // View / Select button (buttons[8]) toggles perf overlay cleanly
+    if (gp.view.pressed) {
+      this.togglePerfOverlay();
+    }
+
+    // Continuous movement sticks (zeroed immediately when inside radial deadzone)
+    this.gamepadMoveX = gp.moveX;
+    this.gamepadMoveY = gp.moveY;
+
+    // Right stick look / aim with smooth non-linear FPS curve + ADS scaling
+    if (gp.aimX !== 0 || gp.aimY !== 0) {
+      const curveX = gp.aimX * (0.38 + 0.62 * Math.abs(gp.aimX));
+      const curveY = gp.aimY * (0.38 + 0.62 * Math.abs(gp.aimY));
+      const sensScale = this.lookSensitivity / 1.2;
+      const adsScale = this.state.isAds
+        ? Math.max(0.18, Math.min(1.0, WEAPONS[this.state.activeWeapon].adsSensitivityScale))
+        : 1.0;
+      const dYaw = -curveX * 2.55 * sensScale * adsScale * dt;
+      const dPitch = -curveY * 1.8 * sensScale * adsScale * dt;
+      this.yaw += dYaw;
+      this.pitch = THREE.MathUtils.clamp(
+        this.pitch + dPitch,
+        -Math.PI * 0.45,
+        Math.PI * 0.45
+      );
+      this.crosshairAds.addLookInertia(dYaw, dPitch);
+    }
+
+    // Triggers (LT/L2 ADS, RT/R2 Fire with analog hysteresis)
+    this.gamepadAdsHeld = gp.ads.held;
+    this.gamepadFireHeld = gp.fire.held;
+    if (gp.fire.pressed) {
+      this.audio.unlock();
+      this.gamepadFireJustPressed = true;
+    }
+
+    // L3 Sprint (toggle latch while moving forward + hold breath while scoped)
+    this.gamepadSprintHeld = gp.sprint.held;
+    if (gp.sprint.pressed) {
+      if (this.gamepadMoveY > 0.25) {
+        this.gamepadSprintLatched = !this.gamepadSprintLatched;
+        if (this.gamepadSprintLatched) {
+          this.isCrouching = false;
+        }
+      }
+    }
+    if (this.gamepadMoveY <= 0.25) {
+      this.gamepadSprintLatched = false;
+    }
+
+    // R3 Melee
+    if (gp.melee.pressed) {
+      this.tryMeleeSlash();
+    }
+
+    // A / Cross — Jump (or confirm barricade placement)
+    if (gp.jump.pressed) {
+      this.isCrouching = false;
+      this.triggerJump();
+    }
+
+    // B / Circle — Crouch (or cancel barricade placement)
+    if (gp.crouch.pressed) {
+      if (this.barricades.isPlacing()) {
+        this.barricades.cancelPlacement();
+        this.pushHudSnapshot();
+      } else {
+        this.isCrouching = !this.isCrouching;
+      }
+    }
+
+    // X / Square — Context Interact (with hold-to-repair window) or Reload
+    this.gamepadInteractHeld = gp.interact.held;
+    if (gp.interact.pressed) {
+      this.audio.unlock();
+      if (this.barricades.isPlacing()) {
+        const placed = this.barricades.handleInteractKey();
+        if (placed) this.audio.playPurchase();
+        this.pushHudSnapshot();
+      } else {
+        const ctx = this.getContextualPrompt();
+        const isPassiveInfo =
+          ctx.itemName === 'Ammo Full' ||
+          ctx.itemName === 'Owned' ||
+          ctx.itemName === 'Frags Full' ||
+          ctx.itemName === 'Claymores Full' ||
+          ctx.itemName === 'Spinning...' ||
+          ctx.itemName === 'Repairing' ||
+          ctx.itemName === 'Merc Active' ||
+          ctx.itemName === 'Duo Active' ||
+          (ctx.kind === 'perk' && ctx.cost === null);
+
+        if (ctx.kind === 'window_repair') {
+          // Hold X continuously repairs boarded windows via gamepadInteractHeld
+        } else if (ctx.kind !== null && !isPassiveInfo) {
+          this.tryContextInteract();
+        } else {
+          this.triggerReload();
+        }
+      }
+    }
+
+    // Y / Triangle — Swap Weapon
+    if (gp.swap.pressed) {
+      this.cycleOwnedWeapon(1);
+    }
+
+    // RB / R1 — Lethal / Frag Grenade
+    if (gp.grenade.pressed) {
+      this.triggerThrowGrenade();
+    }
+
+    // LB / L1 — Tactical / Utility (Claymore or Sandbag Barricade)
+    if (gp.tactical.pressed) {
+      if (this.barricades.isPlacing()) {
+        const placed = this.barricades.handleInteractKey();
+        if (placed) this.audio.playPurchase();
+        this.pushHudSnapshot();
+      } else if (this.state.claymores > 0) {
+        this.triggerPlaceClaymore();
+      } else {
+        const placed = this.barricades.handleInteractKey();
+        if (placed) this.audio.playPurchase();
+        else if (this.barricades.isPlacing()) this.audio.playReloadClick();
+        this.pushHudSnapshot();
+      }
+    }
+
+    // D-Pad quick actions
+    if (gp.dpadUp.pressed) {
+      const placed = this.barricades.handleInteractKey();
+      if (placed) this.audio.playPurchase();
+      else if (this.barricades.isPlacing()) this.audio.playReloadClick();
+      this.pushHudSnapshot();
+    }
+    if (gp.dpadLeft.pressed) {
+      this.cycleOwnedWeapon(-1);
+    }
+    if (gp.dpadRight.pressed) {
+      this.cycleOwnedWeapon(1);
+    }
+    if (gp.dpadDown.pressed) {
+      if (this.state.claymores > 0) {
+        this.triggerPlaceClaymore();
+      } else {
+        this.toggleMute();
+      }
+    }
   }
 
   private refreshScopeDom(): void {
@@ -1056,6 +1422,8 @@ export class GameEngine {
     this.jumpBufferTimer = 0;
     this.yaw = CONFIG.PLAYER_SPAWN.yaw;
     this.pitch = 0;
+    this.isCrouching = false;
+    this.crouchAlpha = 0;
     this.recoilOffset = 0;
     this.camRecoilPitch = 0;
     this.camRecoilPitchVel = 0;
@@ -1130,6 +1498,7 @@ export class GameEngine {
     this.playerWindowRepair.repairWindowIndex = -1;
     this.mouseTrack.lastClientX = null;
     this.mouseTrack.lastClientY = null;
+    this.clearGamepadInputs();
     this.state.isAds = false;
   }
 
@@ -2218,6 +2587,7 @@ export class GameEngine {
 
       if (res.hit) {
         this.audio.playMeleeHit();
+        this.gamepad.rumble(55, 0.35, 0.45);
         this.state.hitstopTimer = 0.04;
         this.state.cameraTrauma = Math.min(1.0, this.state.cameraTrauma + 0.24);
         this.state.hitmarkerTimer = 0.18;
@@ -2317,6 +2687,11 @@ export class GameEngine {
     const adsFlashScale = 1 - adsAlpha * (1 - GUNPLAY_TUNING.muzzleFlashAdsScale);
     activeRig.muzzleFlash.scale.setScalar((0.85 + Math.random() * 0.35) * adsFlashScale);
     this.audio.playGunshot(spec.id);
+    this.gamepad.rumble(
+      traumaKick >= 0.25 ? 70 : 35,
+      Math.min(0.85, traumaKick * 2.2),
+      Math.min(0.65, traumaKick * 1.4)
+    );
 
     const pellets = spec.pelletCount;
     const pierceCount = Math.max(1, spec.penetrationCount);
@@ -2842,6 +3217,7 @@ export class GameEngine {
     }
 
     this.pools.updateRombieGlbAnimations(dt);
+    this.stepGamepadInput(dt);
 
     if (this.state.phase === 'title') {
       this.updateTitleCameraTour(dt);
@@ -2914,8 +3290,8 @@ export class GameEngine {
                        (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
     const keyRight = (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight') ? 1 : 0) -
                      (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft') ? 1 : 0);
-    const moveForward = Math.max(-1, Math.min(1, keyForward + this.touchMoveY));
-    const moveRight = Math.max(-1, Math.min(1, keyRight + this.touchMoveX));
+    const moveForward = Math.max(-1, Math.min(1, keyForward + this.touchMoveY + this.gamepadMoveY));
+    const moveRight = Math.max(-1, Math.min(1, keyRight + this.touchMoveX + this.gamepadMoveX));
     const isMoving = Math.abs(moveForward) > 0.01 || Math.abs(moveRight) > 0.01;
 
     if (this.boltCycleTimer > 0) {
@@ -2930,8 +3306,9 @@ export class GameEngine {
       this.adsHeld = false;
     }
 
+    const effectiveAdsHeld = this.adsHeld || this.gamepadAdsHeld;
     this.state.isAds =
-      this.adsHeld &&
+      effectiveAdsHeld &&
       !this.state.isReloading &&
       this.autoUnscopeTimer <= 0 &&
       this.meleeAnimTimer <= 0;
@@ -2952,20 +3329,27 @@ export class GameEngine {
     }
 
     const triggerEngaged = activeSpec.semiAuto
-      ? this.mouseFireJustPressed || this.touchFireJustPressed
+      ? this.mouseFireJustPressed || this.touchFireJustPressed || this.gamepadFireJustPressed
       : this.mouseFireHeld ||
         this.touchFireHeld ||
+        this.gamepadFireHeld ||
         this.mouseFireJustPressed ||
-        this.touchFireJustPressed;
+        this.touchFireJustPressed ||
+        this.gamepadFireJustPressed;
 
     const wantsSprint =
-      (this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight') || this.touchSprint) &&
+      (this.heldKeys.has('ShiftLeft') ||
+        this.heldKeys.has('ShiftRight') ||
+        this.touchSprint ||
+        this.gamepadSprintHeld ||
+        this.gamepadSprintLatched) &&
       isMoving &&
       !this.state.isAds &&
       !triggerEngaged &&
       this.state.stamina > 2;
 
     if (wantsSprint) {
+      this.isCrouching = false;
       // Sprinting cancels reload (preserving ammo if already seated past reloadCancelRatio)
       if (this.state.isReloading && tryCancelWeaponReload(this.state)) {
         this.pushHudSnapshot();
@@ -2974,6 +3358,9 @@ export class GameEngine {
       this.state.stamina = Math.max(0, this.state.stamina - CONFIG.STAMINA_DRAIN_PER_SEC * simDt);
       this.state.staminaRegenTimer = CONFIG.STAMINA_REGEN_DELAY;
     } else {
+      if (this.state.stamina <= 2 || triggerEngaged || this.state.isAds) {
+        this.gamepadSprintLatched = false;
+      }
       if (this.sprintToFireTimer > 0) {
         this.sprintToFireTimer = Math.max(0, this.sprintToFireTimer - dt);
       }
@@ -2987,11 +3374,12 @@ export class GameEngine {
       }
     }
 
-    const moveSpeed = this.state.isAds
+    const baseMoveSpeed = this.state.isAds
       ? CONFIG.PLAYER_SPEED_ADS
       : wantsSprint
       ? CONFIG.PLAYER_SPEED_SPRINT
       : CONFIG.PLAYER_SPEED_WALK;
+    const moveSpeed = this.isCrouching ? baseMoveSpeed * 0.62 : baseMoveSpeed;
 
     _forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -3090,6 +3478,7 @@ export class GameEngine {
     const wantsFire = triggerEngaged;
     this.mouseFireJustPressed = false;
     this.touchFireJustPressed = false;
+    this.gamepadFireJustPressed = false;
     if (wantsFire && this.meleeAnimTimer <= 0.04) {
       this.tryFireWeapon();
     }
@@ -3102,6 +3491,7 @@ export class GameEngine {
       this.heldKeys.has('ShiftLeft') ||
       this.heldKeys.has('ShiftRight') ||
       this.touchSteadyHeld ||
+      this.gamepadSprintHeld ||
       this.autoSteadyScope;
     const breathRes = stepHoldBreath(this.holdBreath, dt, isScopedNow, wantsHoldBreath);
     if (breathRes.startedHold) {
@@ -3189,7 +3579,14 @@ export class GameEngine {
     const headBob =
       isMoving && this.playerGrounded ? Math.sin(this.walkBobPhase * 2) * 0.032 * (1 - adsAlpha * 0.65) : 0;
 
-    this.camera.position.set(this.playerX, this.playerY + headBob, this.playerZ);
+    this.crouchAlpha = THREE.MathUtils.damp(
+      this.crouchAlpha,
+      this.isCrouching && this.playerGrounded ? 1 : 0,
+      12,
+      dt
+    );
+    const crouchEyeOffset = this.crouchAlpha * 0.48;
+    this.camera.position.set(this.playerX, this.playerY - crouchEyeOffset + headBob, this.playerZ);
     this.camera.rotation.set(
       THREE.MathUtils.clamp(
         this.pitch + this.camRecoilPitch + shakePitch + scopePitchSway,
@@ -3396,7 +3793,7 @@ export class GameEngine {
       simDt,
       this.playerX,
       this.playerZ,
-      this.heldKeys.has('KeyE') || this.touchInteractHeld,
+      this.heldKeys.has('KeyE') || this.touchInteractHeld || this.gamepadInteractHeld,
       this.currentIsSprinting,
       this.barricades.isPlacing(),
       this.armory.windows
@@ -3526,6 +3923,7 @@ export class GameEngine {
           const dead = applyDamageToPlayer(this.state, dmg);
           this.combatHud.triggerDamageIndicator(attackerX, attackerZ);
           this.audio.playPlayerHurt();
+          this.gamepad.rumble(130, 0.45, 0.7);
           if (dead) {
             this.riotDuo.reset();
             this.saveBestWave(this.state.bestWave);
@@ -3781,7 +4179,17 @@ export class GameEngine {
       BARRICADE_CONFIG.maxActiveBarricades,
       this.mercenary.state.mode,
       this.sniperAutoUnscope,
-      this.autoSteadyScope
+      this.autoSteadyScope,
+      this.gamepad.isEnabled(),
+      this.gamepad.isConnected(),
+      this.gamepad.getControllerName(),
+      this.gamepad.getDeadzone(),
+      shouldShowTouchControls(
+        this.controlMode,
+        this.gamepad.isEnabled(),
+        this.gamepad.isConnected(),
+        this.lastInputSource
+      )
     );
     if (this.lastHudSnapshot && hudSnapshotsEqual(this.lastHudSnapshot, snapshot)) {
       return;
@@ -3810,7 +4218,10 @@ export class GameEngine {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     window.removeEventListener('blur', this.boundBlur);
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
+    window.removeEventListener('touchstart', this.boundTouchStartFallback);
+    window.removeEventListener('pointerdown', this.boundPointerDownFallback);
 
+    this.gamepad.detach();
     this.exitPointerLockSafe();
     this.glbAssets?.dispose();
     this.glbAssets = null;

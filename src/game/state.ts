@@ -98,6 +98,11 @@ export interface HudSnapshot {
   mercenaryKills: number;
   sniperAutoUnscope: boolean;
   autoSteadyScope: boolean;
+  gamepadEnabled: boolean;
+  gamepadConnected: boolean;
+  gamepadName: string | null;
+  gamepadDeadzone: number;
+  showTouchControls: boolean;
 }
 
 export interface GameState {
@@ -976,7 +981,12 @@ export function buildHudSnapshot(
   barricadeMax = 6,
   mercenaryMode: MercenaryHudMode = 'inactive',
   sniperAutoUnscope = false,
-  autoSteadyScope = false
+  autoSteadyScope = false,
+  gamepadEnabled = true,
+  gamepadConnected = false,
+  gamepadName: string | null = null,
+  gamepadDeadzone = 0.12,
+  showTouchControls: boolean = controlMode === 'touch'
 ): HudSnapshot {
   const spec = WEAPONS[state.activeWeapon];
   const activeReloadDur = state.reloadDuration > 0 ? state.reloadDuration : spec.reloadTimeS;
@@ -1051,6 +1061,11 @@ export function buildHudSnapshot(
     mercenaryKills: state.mercenaryKills,
     sniperAutoUnscope,
     autoSteadyScope,
+    gamepadEnabled,
+    gamepadConnected,
+    gamepadName,
+    gamepadDeadzone,
+    showTouchControls,
   };
 }
 
@@ -1104,7 +1119,12 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.mercenaryMode === b.mercenaryMode &&
     a.mercenaryKills === b.mercenaryKills &&
     a.sniperAutoUnscope === b.sniperAutoUnscope &&
-    a.autoSteadyScope === b.autoSteadyScope
+    a.autoSteadyScope === b.autoSteadyScope &&
+    a.gamepadEnabled === b.gamepadEnabled &&
+    a.gamepadConnected === b.gamepadConnected &&
+    a.gamepadName === b.gamepadName &&
+    a.gamepadDeadzone === b.gamepadDeadzone &&
+    a.showTouchControls === b.showTouchControls
   );
 }
 

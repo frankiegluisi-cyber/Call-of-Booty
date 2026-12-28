@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   computeVirtualJoystick,
   ControlMode,
@@ -26,6 +26,8 @@ interface HudProps {
   onSelectWeapon: (id: WeaponId) => void;
   onSetControlMode: (mode: ControlMode) => void;
   onSetSensitivity: (val: number) => void;
+  onToggleGamepad: () => void;
+  onSetGamepadDeadzone: (val: number) => void;
   onTouchMove: (moveX: number, moveY: number, sprint: boolean) => void;
   onTouchLook: (dx: number, dy: number) => void;
   onTouchFire: (held: boolean) => void;
@@ -74,6 +76,8 @@ export const GameHud: React.FC<HudProps> = ({
   onSelectWeapon,
   onSetControlMode,
   onSetSensitivity,
+  onToggleGamepad,
+  onSetGamepadDeadzone,
   onTouchMove,
   onTouchLook,
   onTouchFire,
@@ -94,6 +98,7 @@ export const GameHud: React.FC<HudProps> = ({
   const activeAmmo = hud.weaponAmmo[hud.activeWeapon];
   const activeSpec = WEAPONS[hud.activeWeapon];
   const isTouch = hud.controlMode === 'touch';
+  const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
 
   // Multi-touch refs (zero React state churn at 60Hz)
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
@@ -111,6 +116,9 @@ export const GameHud: React.FC<HudProps> = ({
   };
 
   useEffect(() => {
+    if (hud.phase !== 'title') {
+      setTitleSettingsOpen(false);
+    }
     if (hud.phase !== 'playing') {
       clearHoldTimer();
       openTouchRef.current = createOpenTouchGestureState();
@@ -118,6 +126,21 @@ export const GameHud: React.FC<HudProps> = ({
     }
     return () => clearHoldTimer();
   }, [hud.phase]);
+
+  useEffect(() => {
+    if (!hud.showTouchControls) {
+      clearHoldTimer();
+      openTouchRef.current = createOpenTouchGestureState();
+      if (joyPointerIdRef.current !== null) {
+        joyPointerIdRef.current = null;
+        if (joyKnobRef.current) {
+          joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+        }
+        onTouchMove(0, 0, false);
+      }
+      onTouchFire(false);
+    }
+  }, [hud.showTouchControls, onTouchFire, onTouchMove]);
 
   const trySetCapture = (el: HTMLElement, pointerId: number) => {
     try {
@@ -216,15 +239,27 @@ export const GameHud: React.FC<HudProps> = ({
 
       {/* ================= TITLE SCREEN ================= */}
       {hud.phase === 'title' && (
-        <div className="fixed inset-0 flex flex-col justify-between p-4 [@media(max-height:460px)]:py-2.5 [@media(max-height:460px)]:px-5 md:p-14 pointer-events-none">
-          <div className="fixed top-3 right-3 md:top-5 md:right-5 z-20 pointer-events-auto">
+        <div
+          data-testid="title-screen"
+          className="fixed inset-0 flex flex-col justify-between p-4 [@media(max-height:460px)]:py-2.5 [@media(max-height:460px)]:px-5 md:p-14 pointer-events-none"
+        >
+          <div className="fixed top-3 right-3 md:top-5 md:right-5 z-20 flex items-center gap-2 pointer-events-auto">
+            <button
+              type="button"
+              data-testid="title-settings-btn"
+              aria-label="Open settings"
+              onClick={() => setTitleSettingsOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#09121cd9] border border-[#d4a44266] hover:border-[#d4a442] focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] cursor-pointer shadow"
+            >
+              <span>Settings</span>
+            </button>
             <button
               type="button"
               data-testid="fullscreen-btn"
               aria-label={hud.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
               title={hud.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
               onClick={onToggleFullscreen}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#09121cd9] border border-[#d4a44266] hover:border-[#d4a442] text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] cursor-pointer shadow"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#09121cd9] border border-[#d4a44266] hover:border-[#d4a442] focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] cursor-pointer shadow"
             >
               <FullscreenIcon active={hud.isFullscreen} />
               <span className="hidden sm:inline">{hud.isFullscreen ? 'Exit' : 'Fullscreen'}</span>
@@ -313,19 +348,192 @@ export const GameHud: React.FC<HudProps> = ({
           </div>
 
           <div className="text-[10px] md:text-sm tracking-wide text-[#c8d4e0] font-medium drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-            {isTouch
+            {hud.gamepadEnabled && hud.gamepadConnected
+              ? 'Controller Active · LS Move (L3 Sprint) · RS Aim (R3 Melee) · RT Fire · LT ADS · A Jump · B Crouch · X Reload/Interact · Y Swap · RB Frag · LB Utility · Menu Pause'
+              : isTouch
               ? 'Left Stick Move (80%+ Sprint) · Tap Anywhere Shoot · Hold/Double-Tap Auto-Fire · Drag to Aim'
               : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · G Frag · X Claymore · V Melee · E Barricade · R Reload · F Interact · Esc Pause'}
           </div>
+
+          {titleSettingsOpen && (
+            <div
+              data-testid="title-settings-modal"
+              className="fixed inset-0 z-40 bg-[#050a10cc] flex items-center justify-center p-3 pointer-events-auto"
+            >
+              <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto touch-pan-y bg-[#0c1622] border-2 border-[#d4a442] rounded-md p-4 md:p-6 text-left shadow-[0_14px_40px_rgba(0,0,0,0.85)]">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-lg md:text-xl font-black tracking-wide text-[#f4ead2] font-serif uppercase">
+                    Settings
+                  </h2>
+                  <button
+                    type="button"
+                    data-testid="close-title-settings"
+                    onClick={() => setTitleSettingsOpen(false)}
+                    className="px-2.5 py-1 rounded bg-[#162333] hover:bg-[#1f3146] border border-[#d4a44266] focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+
+                <div className="bg-[#122030] border border-[#27384d] rounded p-3 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                    <span>Input Mode</span>
+                    <div className="flex rounded overflow-hidden border border-[#d4a44266]">
+                      <button
+                        type="button"
+                        onClick={() => onSetControlMode('desktop')}
+                        className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                          hud.controlMode === 'desktop'
+                            ? 'bg-[#d4a442] text-[#09121c]'
+                            : 'bg-[#0c1622] text-[#9fb1c4]'
+                        }`}
+                      >
+                        Desktop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetControlMode('touch')}
+                        className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                          hud.controlMode === 'touch'
+                            ? 'bg-[#d4a442] text-[#09121c]'
+                            : 'bg-[#0c1622] text-[#9fb1c4]'
+                        }`}
+                      >
+                        Touch
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
+                      <label htmlFor="title-look-sens-slider">Aim Sensitivity</label>
+                      <span className="tabular-nums text-[#f4be42]">{hud.lookSensitivity.toFixed(1)}x</span>
+                    </div>
+                    <input
+                      id="title-look-sens-slider"
+                      data-testid="look-sens-slider"
+                      type="range"
+                      min={0.5}
+                      max={2.5}
+                      step={0.1}
+                      value={hud.lookSensitivity}
+                      onChange={(e) => onSetSensitivity(parseFloat(e.target.value))}
+                      className="w-full accent-[#d4a442] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
+                    />
+                  </div>
+
+                  <div className="pt-1 border-t border-[#223447] flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                      <div className="flex flex-col min-w-0">
+                        <span>Controller (G8 / G8+)</span>
+                        <span
+                          data-testid="gamepad-status-label"
+                          className={`text-[9px] font-semibold normal-case tracking-normal truncate ${
+                            hud.gamepadConnected && hud.gamepadEnabled
+                              ? 'text-[#3ef0a0]'
+                              : 'text-[#8fa2b5]'
+                          }`}
+                        >
+                          {!hud.gamepadEnabled
+                            ? 'Disabled (touch/mouse active)'
+                            : hud.gamepadConnected
+                            ? hud.gamepadName || 'Controller Connected'
+                            : 'No controller detected'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={hud.gamepadEnabled}
+                        aria-label="Toggle Gamepad Controller Support"
+                        data-testid="toggle-gamepad"
+                        onClick={onToggleGamepad}
+                        className={`shrink-0 px-2.5 py-1 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                          hud.gamepadEnabled
+                            ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
+                            : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+                        }`}
+                      >
+                        {hud.gamepadEnabled ? 'On' : 'Off'}
+                      </button>
+                    </div>
+
+                    {hud.gamepadEnabled && (
+                      <div>
+                        <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
+                          <label htmlFor="title-gamepad-deadzone-slider">Stick Deadzone</label>
+                          <span className="tabular-nums text-[#f4be42]">
+                            {Math.round(hud.gamepadDeadzone * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          id="title-gamepad-deadzone-slider"
+                          data-testid="gamepad-deadzone-slider"
+                          type="range"
+                          min={0.04}
+                          max={0.3}
+                          step={0.01}
+                          value={hud.gamepadDeadzone}
+                          onChange={(e) => onSetGamepadDeadzone(parseFloat(e.target.value))}
+                          className="w-full accent-[#3ef0a0] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                    <span>Sniper Auto-Unscope</span>
+                    <button
+                      type="button"
+                      data-testid="toggle-sniper-unscope"
+                      onClick={onToggleSniperAutoUnscope}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                        hud.sniperAutoUnscope
+                          ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
+                          : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+                      }`}
+                    >
+                      {hud.sniperAutoUnscope ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                    <span>Auto-Steady Scope</span>
+                    <button
+                      type="button"
+                      data-testid="toggle-auto-steady"
+                      onClick={onToggleAutoSteadyScope}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                        hud.autoSteadyScope
+                          ? 'bg-[#7cf8ff33] border-[#7cf8ff] text-[#7cf8ff]'
+                          : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+                      }`}
+                    >
+                      {hud.autoSteadyScope ? 'On' : 'Off'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ================= PLAYING HUD ================= */}
       {hud.phase === 'playing' && (
         <>
-          {/* ---------- MULTI-TOUCH LANDSCAPE LAYER ---------- */}
+          {/* ---------- MULTI-TOUCH LANDSCAPE LAYER (dynamically fades out when Gamepad is active) ---------- */}
           {isTouch && (
-            <>
+            <div
+              data-testid="touch-controls-layer"
+              data-touch-controls-visible={hud.showTouchControls ? 'true' : 'false'}
+              aria-hidden={!hud.showTouchControls}
+              className={`fixed inset-0 z-0 transition-opacity duration-200 pointer-events-none ${
+                hud.showTouchControls
+                  ? 'opacity-100'
+                  : 'opacity-0 [&_*]:pointer-events-none'
+              }`}
+            >
               {/* Full-Screen Open Touch Zone: Tap Anywhere to Fire / Hold or Double-Tap to Auto-Fire / Drag to Aim */}
               <div
                 data-testid="touch-look-zone"
@@ -551,7 +759,7 @@ export const GameHud: React.FC<HudProps> = ({
                   </button>
                 </div>
               </div>
-            </>
+            </div>
           )}
 
           {/* ---------- TOP-LEFT HUD ---------- */}
@@ -799,8 +1007,8 @@ export const GameHud: React.FC<HudProps> = ({
             </div>
           )}
 
-          {/* Desktop Contextual [F] Prompt */}
-          {!isTouch && hud.interactPrompt && (
+          {/* Contextual Interact Prompt (Desktop or Touch-device with Gamepad active) */}
+          {(!isTouch || !hud.showTouchControls) && hud.interactPrompt && (
             <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded bg-[#09121ce8] border-2 border-[#d4a442] shadow-[0_6px_20px_rgba(0,0,0,0.8)]">
               <span
                 className={`text-sm font-bold tracking-wide ${
@@ -861,7 +1069,7 @@ export const GameHud: React.FC<HudProps> = ({
                   </button>
                 )}
 
-                {hud.ownedWeapons.length > 1 && (
+                {hud.ownedWeapons.length > 1 && hud.showTouchControls && (
                   <button
                     type="button"
                     data-testid="touch-swap"
@@ -1048,7 +1256,7 @@ export const GameHud: React.FC<HudProps> = ({
                     <button
                       type="button"
                       onClick={() => onSetControlMode('desktop')}
-                      className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                      className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
                         hud.controlMode === 'desktop'
                           ? 'bg-[#d4a442] text-[#09121c]'
                           : 'bg-[#0c1622] text-[#9fb1c4]'
@@ -1059,7 +1267,7 @@ export const GameHud: React.FC<HudProps> = ({
                     <button
                       type="button"
                       onClick={() => onSetControlMode('touch')}
-                      className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                      className={`px-2 py-1 text-[10px] font-bold uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
                         hud.controlMode === 'touch'
                           ? 'bg-[#d4a442] text-[#09121c]'
                           : 'bg-[#0c1622] text-[#9fb1c4]'
@@ -1077,14 +1285,74 @@ export const GameHud: React.FC<HudProps> = ({
                   </div>
                   <input
                     id="look-sens-slider"
+                    data-testid="look-sens-slider"
                     type="range"
                     min={0.5}
                     max={2.5}
                     step={0.1}
                     value={hud.lookSensitivity}
                     onChange={(e) => onSetSensitivity(parseFloat(e.target.value))}
-                    className="w-full accent-[#d4a442] cursor-pointer"
+                    className="w-full accent-[#d4a442] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
                   />
+                </div>
+
+                <div className="pt-1 border-t border-[#223447] flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
+                    <div className="flex flex-col min-w-0">
+                      <span>Controller (G8 / G8+)</span>
+                      <span
+                        data-testid="gamepad-status-label"
+                        className={`text-[9px] font-semibold normal-case tracking-normal truncate ${
+                          hud.gamepadConnected && hud.gamepadEnabled
+                            ? 'text-[#3ef0a0]'
+                            : 'text-[#8fa2b5]'
+                        }`}
+                      >
+                        {!hud.gamepadEnabled
+                          ? 'Disabled (touch/mouse active)'
+                          : hud.gamepadConnected
+                          ? hud.gamepadName || 'Controller Connected'
+                          : 'No controller detected'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hud.gamepadEnabled}
+                      aria-label="Toggle Gamepad Controller Support"
+                      data-testid="toggle-gamepad"
+                      onClick={onToggleGamepad}
+                      className={`shrink-0 px-2.5 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
+                        hud.gamepadEnabled
+                          ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
+                          : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
+                      }`}
+                    >
+                      {hud.gamepadEnabled ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  {hud.gamepadEnabled && (
+                    <div>
+                      <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0] mb-0.5">
+                        <label htmlFor="gamepad-deadzone-slider">Stick Deadzone</label>
+                        <span className="tabular-nums text-[#f4be42]">
+                          {Math.round(hud.gamepadDeadzone * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="gamepad-deadzone-slider"
+                        data-testid="gamepad-deadzone-slider"
+                        type="range"
+                        min={0.04}
+                        max={0.3}
+                        step={0.01}
+                        value={hud.gamepadDeadzone}
+                        onChange={(e) => onSetGamepadDeadzone(parseFloat(e.target.value))}
+                        className="w-full accent-[#3ef0a0] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#c8d4e0]">
@@ -1093,7 +1361,7 @@ export const GameHud: React.FC<HudProps> = ({
                     type="button"
                     data-testid="toggle-sniper-unscope"
                     onClick={onToggleSniperAutoUnscope}
-                    className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer ${
+                    className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
                       hud.sniperAutoUnscope
                         ? 'bg-[#3ef0a033] border-[#3ef0a0] text-[#3ef0a0]'
                         : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
@@ -1109,7 +1377,7 @@ export const GameHud: React.FC<HudProps> = ({
                     type="button"
                     data-testid="toggle-auto-steady"
                     onClick={onToggleAutoSteadyScope}
-                    className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer ${
+                    className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0] ${
                       hud.autoSteadyScope
                         ? 'bg-[#7cf8ff33] border-[#7cf8ff] text-[#7cf8ff]'
                         : 'bg-[#0c1622] border-[#2d3b4a] text-[#9fb1c4]'
@@ -1123,7 +1391,7 @@ export const GameHud: React.FC<HudProps> = ({
                   type="button"
                   data-testid="pause-fullscreen-btn"
                   onClick={onToggleFullscreen}
-                  className="w-full py-1.5 px-2.5 bg-[#0c1622] hover:bg-[#162538] border border-[#d4a44266] rounded text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-1.5 px-2.5 bg-[#0c1622] hover:bg-[#162538] border border-[#d4a44266] rounded text-[11px] font-bold uppercase tracking-wider text-[#f4ead2] flex items-center justify-center gap-1.5 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
                 >
                   <FullscreenIcon active={hud.isFullscreen} />
                   <span>{hud.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}</span>
@@ -1134,21 +1402,21 @@ export const GameHud: React.FC<HudProps> = ({
                 <button
                   type="button"
                   onClick={onResume}
-                  className="w-full py-2 [@media(min-height:460px)]:py-2.5 bg-[#d4a442] hover:bg-[#e5b858] text-[#09121c] font-black text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer"
+                  className="w-full py-2 [@media(min-height:460px)]:py-2.5 bg-[#d4a442] hover:bg-[#e5b858] text-[#09121c] font-black text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
                 >
                   Resume Fight
                 </button>
                 <button
                   type="button"
                   onClick={onRestart}
-                  className="w-full py-1.5 [@media(min-height:460px)]:py-2 bg-[#162333] hover:bg-[#1f3146] text-[#f4ead2] font-bold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded border border-[#d4a44266] cursor-pointer"
+                  className="w-full py-1.5 [@media(min-height:460px)]:py-2 bg-[#162333] hover:bg-[#1f3146] text-[#f4ead2] font-bold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded border border-[#d4a44266] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
                 >
                   Restart Courtyard
                 </button>
                 <button
                   type="button"
                   onClick={onReturnTitle}
-                  className="w-full py-1.5 [@media(min-height:460px)]:py-2 bg-transparent hover:bg-[#162333] text-[#9fb1c4] font-semibold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer"
+                  className="w-full py-1.5 [@media(min-height:460px)]:py-2 bg-transparent hover:bg-[#162333] text-[#9fb1c4] font-semibold text-xs [@media(min-height:460px)]:text-sm uppercase tracking-wider rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3ef0a0]"
                 >
                   Return to Title
                 </button>

@@ -70,6 +70,8 @@ export default function App() {
         onTouchInteractHeld={(held) => engineRef.current?.setTouchInteractHeld(held)}
         onThrowGrenade={() => engineRef.current?.triggerThrowGrenade()}
         onPlaceClaymore={() => engineRef.current?.triggerPlaceClaymore()}
+        onToggleGamepad={() => engineRef.current?.toggleGamepadEnabled()}
+        onSetGamepadDeadzone={(val) => engineRef.current?.setGamepadDeadzone(val)}
       />
     </main>
   );
