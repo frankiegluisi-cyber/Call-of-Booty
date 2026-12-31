@@ -21,6 +21,8 @@ export interface AdsWeaponProfile {
   hasScopeOverlay?: boolean;
   recoilKickZ?: number;
   recoilPitchDeg?: number;
+  recoilYawRangeDeg?: number;
+  recoilUpY?: number;
   recoilRollDeg?: number;
   recoilRecoveryRate?: number;
   swayScale?: number;
@@ -44,6 +46,8 @@ export const DEFAULT_ADS_PROFILE: AdsWeaponProfile = {
   hasScopeOverlay: false,
   recoilKickZ: 0.045,
   recoilPitchDeg: 2.0,
+  recoilYawRangeDeg: 0.65,
+  recoilUpY: 0.012,
   recoilRollDeg: 0.8,
   recoilRecoveryRate: 14.0,
   swayScale: 1.0,
@@ -91,6 +95,8 @@ export class CrosshairAdsController {
   // Spring-damped viewmodel recoil (decoupled from camera look)
   private recoilZ = 0;
   private recoilZVel = 0;
+  private recoilY = 0;
+  private recoilYVel = 0;
   private recoilPitch = 0;
   private recoilPitchVel = 0;
   private recoilSide = 0;
@@ -208,12 +214,15 @@ export class CrosshairAdsController {
     const kickZ = this.profile.recoilKickZ ?? 0.045;
     const kickPitch = (this.profile.recoilPitchDeg ?? 2.0) * DEG_TO_RAD;
     const kickRoll = (this.profile.recoilRollDeg ?? 0.8) * DEG_TO_RAD;
+    const yawJitterScale = Math.min(1.6, Math.max(0.3, (this.profile.recoilYawRangeDeg ?? 0.65) / 0.65));
+    const kickUpY = this.profile.recoilUpY ?? kickZ * 0.28;
 
     // Velocity-driven spring impulse for crisp snappy kickback & muzzle climb
-    this.recoilZVel = Math.min(1.8, this.recoilZVel + kickZ * 15.5 * adsDamp);
-    this.recoilPitchVel = Math.min(3.2, this.recoilPitchVel + kickPitch * 16.0 * adsDamp);
-    this.recoilSideVel += (Math.random() - 0.5) * kickZ * 6.5 * adsDamp;
-    this.recoilRollVel += (Math.random() - 0.5) * kickRoll * 14.0 * adsDamp;
+    this.recoilZVel = Math.min(1.9, this.recoilZVel + kickZ * 16.2 * adsDamp);
+    this.recoilYVel = Math.min(0.8, this.recoilYVel + kickUpY * 14.0 * adsDamp);
+    this.recoilPitchVel = Math.min(3.4, this.recoilPitchVel + kickPitch * 16.5 * adsDamp);
+    this.recoilSideVel += (Math.random() - 0.5) * kickZ * 5.8 * yawJitterScale * adsDamp;
+    this.recoilRollVel += (Math.random() - 0.5) * kickRoll * 13.0 * adsDamp;
 
     if (fovPunchDeg > 0) {
       this.fovKick = Math.min(5.0, this.fovKick + fovPunchDeg * (1 - this.adsAlpha * 0.4));
@@ -293,6 +302,9 @@ export class CrosshairAdsController {
     this.recoilZVel += (-this.recoilZ * kSpring - this.recoilZVel * cDamp) * clampedDt;
     this.recoilZ = Math.max(-0.02, Math.min(0.14, this.recoilZ + this.recoilZVel * clampedDt));
 
+    this.recoilYVel += (-this.recoilY * (kSpring * 1.15) - this.recoilYVel * cDamp) * clampedDt;
+    this.recoilY = Math.max(-0.015, Math.min(0.05, this.recoilY + this.recoilYVel * clampedDt));
+
     this.recoilPitchVel += (-this.recoilPitch * kSpring - this.recoilPitchVel * cDamp) * clampedDt;
     this.recoilPitch = Math.max(-0.08, Math.min(0.28, this.recoilPitch + this.recoilPitchVel * clampedDt));
 
@@ -326,7 +338,7 @@ export class CrosshairAdsController {
 
       viewmodel.position.set(
         hipAdsX + (this.recoilSide + swayX + this.lookLagX) * posScale,
-        hipAdsY + (swayY + this.lookLagY) * posScale,
+        hipAdsY + (this.recoilY + swayY + this.lookLagY) * posScale,
         hipAdsZ + this.recoilZ * posScale
       );
       viewmodel.rotation.set(
@@ -430,6 +442,8 @@ export class CrosshairAdsController {
     this.currentGap = this.profile.baseGapPx;
     this.recoilZ = 0;
     this.recoilZVel = 0;
+    this.recoilY = 0;
+    this.recoilYVel = 0;
     this.recoilPitch = 0;
     this.recoilPitchVel = 0;
     this.recoilSide = 0;

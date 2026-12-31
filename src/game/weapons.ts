@@ -209,11 +209,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.85,
     maxBloomDeg: 4.4,
     bloomDecayDegPerSec: 8.5,
-    recoilPitchDeg: 2.1,
-    recoilYawRangeDeg: 0.55,
-    recoilKickZ: 0.052,
-    recoilRollDeg: 0.8,
-    recoilRecoveryRate: 15.5,
+    recoilPitchDeg: 2.35,
+    recoilYawRangeDeg: 0.52,
+    recoilKickZ: 0.058,
+    recoilRollDeg: 0.85,
+    recoilRecoveryRate: 16.5,
     adsFov: 56,
     adsTimeS: 0.16,
     adsSensitivityScale: 0.54,
@@ -263,11 +263,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.52,
     maxBloomDeg: 5.6,
     bloomDecayDegPerSec: 11.0,
-    recoilPitchDeg: 1.15,
-    recoilYawRangeDeg: 0.75,
+    recoilPitchDeg: 1.05,
+    recoilYawRangeDeg: 0.62,
     recoilKickZ: 0.028,
-    recoilRollDeg: 0.55,
-    recoilRecoveryRate: 14.5,
+    recoilRollDeg: 0.52,
+    recoilRecoveryRate: 16.0,
     adsFov: 54,
     adsTimeS: 0.18,
     adsSensitivityScale: 0.52,
@@ -318,11 +318,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.62,
     maxBloomDeg: 5.2,
     bloomDecayDegPerSec: 9.8,
-    recoilPitchDeg: 1.6,
-    recoilYawRangeDeg: 0.68,
+    recoilPitchDeg: 1.48,
+    recoilYawRangeDeg: 0.56,
     recoilKickZ: 0.038,
-    recoilRollDeg: 0.75,
-    recoilRecoveryRate: 13.0,
+    recoilRollDeg: 0.7,
+    recoilRecoveryRate: 14.5,
     adsFov: 48,
     adsTimeS: 0.22,
     adsSensitivityScale: 0.46,
@@ -373,11 +373,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.42,
     maxBloomDeg: 4.2,
     bloomDecayDegPerSec: 11.5,
-    recoilPitchDeg: 1.18,
-    recoilYawRangeDeg: 0.44,
+    recoilPitchDeg: 1.08,
+    recoilYawRangeDeg: 0.38,
     recoilKickZ: 0.036,
-    recoilRollDeg: 0.52,
-    recoilRecoveryRate: 14.2,
+    recoilRollDeg: 0.48,
+    recoilRecoveryRate: 15.8,
     adsFov: 49,
     adsTimeS: 0.19,
     adsSensitivityScale: 0.48,
@@ -428,11 +428,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 1.4,
     maxBloomDeg: 4.2,
     bloomDecayDegPerSec: 7.5,
-    recoilPitchDeg: 5.2,
+    recoilPitchDeg: 5.5,
     recoilYawRangeDeg: 1.6,
-    recoilKickZ: 0.115,
-    recoilRollDeg: 2.4,
-    recoilRecoveryRate: 10.5,
+    recoilKickZ: 0.12,
+    recoilRollDeg: 2.5,
+    recoilRecoveryRate: 11.2,
     adsFov: 58,
     adsTimeS: 0.22,
     adsSensitivityScale: 0.56,
@@ -482,11 +482,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 1.25,
     maxBloomDeg: 5.4,
     bloomDecayDegPerSec: 9.2,
-    recoilPitchDeg: 3.3,
-    recoilYawRangeDeg: 1.2,
-    recoilKickZ: 0.082,
-    recoilRollDeg: 1.6,
-    recoilRecoveryRate: 11.4,
+    recoilPitchDeg: 3.45,
+    recoilYawRangeDeg: 1.15,
+    recoilKickZ: 0.085,
+    recoilRollDeg: 1.65,
+    recoilRecoveryRate: 12.0,
     adsFov: 56,
     adsTimeS: 0.21,
     adsSensitivityScale: 0.55,
@@ -537,11 +537,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.44,
     maxBloomDeg: 6.2,
     bloomDecayDegPerSec: 7.8,
-    recoilPitchDeg: 1.75,
-    recoilYawRangeDeg: 0.92,
+    recoilPitchDeg: 1.62,
+    recoilYawRangeDeg: 0.78,
     recoilKickZ: 0.044,
-    recoilRollDeg: 1.0,
-    recoilRecoveryRate: 11.2,
+    recoilRollDeg: 0.92,
+    recoilRecoveryRate: 12.6,
     adsFov: 44,
     adsTimeS: 0.32,
     adsSensitivityScale: 0.42,
@@ -592,11 +592,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 2.2,
     maxBloomDeg: 7.5,
     bloomDecayDegPerSec: 7.0,
-    recoilPitchDeg: 5.8,
-    recoilYawRangeDeg: 1.2,
-    recoilKickZ: 0.135,
-    recoilRollDeg: 2.6,
-    recoilRecoveryRate: 9.2,
+    recoilPitchDeg: 6.0,
+    recoilYawRangeDeg: 1.1,
+    recoilKickZ: 0.138,
+    recoilRollDeg: 2.7,
+    recoilRecoveryRate: 9.8,
     adsFov: 24,
     adsTimeS: 0.23,
     adsSensitivityScale: 0.28,
@@ -1085,3 +1085,73 @@ export function stepHoldBreath(
   return _breathStepOut;
 }
 
+/**
+ * Returns true when firing/swapping onto an empty magazine should trigger smart auto-reload.
+ */
+export function shouldAutoReloadWeapon(
+  mag: number,
+  reserve: number,
+  isReloading: boolean
+): boolean {
+  return !isReloading && mag <= 0 && reserve !== 0;
+}
+
+/**
+ * Resolves tap-swap target: prefers `lastWeapon` if still owned and distinct,
+ * otherwise cycles forward to the next owned weapon.
+ */
+export function resolveLastWeaponSwapTarget(
+  activeWeapon: WeaponId,
+  lastWeapon: WeaponId | null,
+  ownedWeapons: readonly WeaponId[]
+): WeaponId | null {
+  if (ownedWeapons.length <= 1) return null;
+  if (lastWeapon && lastWeapon !== activeWeapon && ownedWeapons.includes(lastWeapon)) {
+    return lastWeapon;
+  }
+  const idx = ownedWeapons.indexOf(activeWeapon);
+  const nextIdx = idx < 0 ? 0 : (idx + 1) % ownedWeapons.length;
+  const candidate = ownedWeapons[nextIdx];
+  return candidate !== activeWeapon ? candidate : null;
+}
+
+export interface WeaponRecoilImpulse {
+  pitchVelRad: number;
+  yawVelRad: number;
+  rollVelRad: number;
+  kickZ: number;
+}
+
+/**
+ * Computes zero-GC class-aware camera recoil impulse with ADS damping and sustained fire heat.
+ */
+export function computeWeaponRecoilImpulse(
+  spec: WeaponSpec,
+  adsAlpha: number,
+  sustainedHeat: number,
+  yawRollRand = Math.random(),
+  rollDirRand = Math.random(),
+  out: WeaponRecoilImpulse = { pitchVelRad: 0, yawVelRad: 0, rollVelRad: 0, kickZ: 0 }
+): WeaponRecoilImpulse {
+  const clampedAds = adsAlpha < 0 ? 0 : adsAlpha > 1 ? 1 : adsAlpha;
+  const clampedHeat = sustainedHeat < 0 ? 0 : sustainedHeat > 1 ? 1 : sustainedHeat;
+  const adsRecoilScale = 1 - clampedAds * 0.44;
+  const heatScale = 1 + clampedHeat * 0.28;
+  const isHeavyPunch =
+    spec.weaponClass === 'shotgun' ||
+    spec.weaponClass === 'sniper' ||
+    spec.weaponClass === 'pistol';
+  const pitchSnapMult = isHeavyPunch ? 11.4 : 10.2;
+
+  const pitchKickRad = spec.recoilPitchDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
+  const yawKickRad =
+    (yawRollRand - 0.5) * 2 * spec.recoilYawRangeDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
+  const rollKickRad =
+    (rollDirRand < 0.5 ? -1 : 1) * spec.recoilRollDeg * DEG_TO_RAD * adsRecoilScale;
+
+  out.pitchVelRad = pitchKickRad * pitchSnapMult;
+  out.yawVelRad = yawKickRad * 9.0;
+  out.rollVelRad = rollKickRad * 11.5;
+  out.kickZ = spec.recoilKickZ * adsRecoilScale;
+  return out;
+}

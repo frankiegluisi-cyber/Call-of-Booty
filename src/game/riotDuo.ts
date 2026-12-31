@@ -31,6 +31,12 @@ export const RIOT_DUO_CONFIG = {
   bombNormalKillDamage: 9999,
   bombBossDamage: 480,
   bombKnockback: 9.2,
+  windowPauseMinS: 1.5,
+  windowPauseMaxS: 2.5,
+  windowPauseDurationS: 2.0,
+  engageRangeM: 6.5,
+  engageLeashM: 4.5,
+  waypointReachM: 0.65,
 } as const;
 
 export const RIOT_DUO_COST = RIOT_DUO_CONFIG.cost;
@@ -47,6 +53,52 @@ export const RIOT_VIEW_CONE_RANGE_M = RIOT_DUO_CONFIG.viewConeRangeM;
 export const RIOT_FADE_OPACITY = RIOT_DUO_CONFIG.fadeOpacity;
 
 export type RiotNpcLifecycle = 'inactive' | 'active' | 'arming';
+
+export interface RiotPerimeterWaypoint {
+  readonly x: number;
+  readonly z: number;
+  readonly windowId: number; // 0..5 for ARMORY_WINDOWS, -1 for corner waypoint
+  readonly outwardYaw: number;
+}
+
+/**
+ * Deterministic wall-safe outer perimeter ring (~1.9m outside Armory + Room A + Room B),
+ * clearing ARMORY_RIOT_KIOSK_POS (1.85, 7.12), crates_center_n, crates_se, crates_wallbuy,
+ * and pier_debris_gate while covering all 6 ARMORY_WINDOWS.
+ */
+export const RIOT_PERIMETER_WAYPOINTS: readonly RiotPerimeterWaypoint[] = [
+  { x: 0.0, z: 8.9, windowId: 0, outwardYaw: 0 }, // 0: Window 0 South (armory)
+  { x: 11.8, z: 8.9, windowId: -1, outwardYaw: 0 }, // 1: SE Armory corner
+  { x: 17.0, z: 7.9, windowId: 5, outwardYaw: 0 }, // 2: Window 5 South (harbor_morgue)
+  { x: 25.9, z: 7.9, windowId: -1, outwardYaw: Math.PI / 4 }, // 3: SE Room B corner
+  { x: 25.9, z: 0.0, windowId: 4, outwardYaw: Math.PI / 2 }, // 4: Window 4 East (harbor_morgue)
+  { x: 25.9, z: -7.9, windowId: -1, outwardYaw: (3 * Math.PI) / 4 }, // 5: NE Room B corner
+  { x: 11.9, z: -9.9, windowId: -1, outwardYaw: Math.PI }, // 6: NE Armory corner
+  { x: 0.0, z: -9.9, windowId: 1, outwardYaw: Math.PI }, // 7: Window 1 North (armory)
+  { x: -11.9, z: -9.9, windowId: -1, outwardYaw: Math.PI }, // 8: NW Armory corner
+  { x: -17.0, z: -7.9, windowId: 3, outwardYaw: Math.PI }, // 9: Window 3 North (powder_magazine)
+  { x: -25.9, z: -7.9, windowId: -1, outwardYaw: -(3 * Math.PI) / 4 }, // 10: NW Room A corner
+  { x: -25.9, z: 0.0, windowId: 2, outwardYaw: -Math.PI / 2 }, // 11: Window 2 West (powder_magazine)
+  { x: -25.9, z: 7.9, windowId: -1, outwardYaw: -Math.PI / 4 }, // 12: SW Room A corner
+  { x: -11.9, z: 8.9, windowId: -1, outwardYaw: 0 }, // 13: SW Armory corner
+];
+
+// Opposite-direction split routes:
+// NPC 0 (South -> West): covers Windows 0, 2, 5
+// NPC 1 (North -> East): covers Windows 4, 1, 3
+export const RIOT_NPC_PATROL_ROUTES: readonly [readonly number[], readonly number[]] = [
+  [0, 13, 12, 11, 12, 13, 0, 1, 2, 1],
+  [4, 5, 6, 7, 8, 9, 8, 7, 6, 5],
+];
+
+export const RIOT_NPC_SPAWN_APPROACH_ROUTES: readonly [readonly number[], readonly number[]] = [
+  [],
+  [1, 3],
+];
+
+export const RIOT_FULL_RING_ROUTE: readonly number[] = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+];
 
 export interface RiotDuoNpcState {
   index: number;
@@ -68,6 +120,12 @@ export interface RiotDuoNpcState {
   isInsideArmory: boolean;
   doorClearanceMode: boolean;
   nearestAggroZombieIndex: number;
+  patrolRouteStep: number;
+  patrolPauseTimer: number;
+  patrolFacingYaw: number;
+  engagingZombieIndex: number;
+  patrolFullRing: boolean;
+  spawnApproachIndex: number;
 }
 
 const _interceptGoal: CirclePushResult = { x: 0, z: 0 };
@@ -94,6 +152,12 @@ export function createInitialRiotNpcState(index: number): RiotDuoNpcState {
     isInsideArmory: false,
     doorClearanceMode: false,
     nearestAggroZombieIndex: -1,
+    patrolRouteStep: 0,
+    patrolPauseTimer: 0,
+    patrolFacingYaw: index === 0 ? 0 : Math.PI / 2,
+    engagingZombieIndex: -1,
+    patrolFullRing: false,
+    spawnApproachIndex: 0,
   };
 }
 
@@ -127,151 +191,153 @@ export function computeRiotBashDamage(wave = 1): number {
 }
 
 /**
- * Positions each living Riot Shield NPC proactively BETWEEN the player and incoming zombies
- * as a front-line shield wall, and guides NPCs cleanly through the unlocked Armory doorway
- * whenever the player enters or exits the Armory.
+ * Outside-perimeter patrol & exterior zombie engagement goal:
+ * - NPC 0 patrols South -> West (Windows 0, 5, 2)
+ * - NPC 1 patrols North -> East (Windows 1, 3, 4)
+ * - Pauses 1.8s-2.2s facing outward at each window waypoint
+ * - Intercepts & shield-bashes exterior zombies within 6.5m
+ */
+export function computeRiotPerimeterGoal(
+  npc: Pick<
+    RiotDuoNpcState,
+    | 'index'
+    | 'x'
+    | 'z'
+    | 'isInsideArmory'
+    | 'doorClearanceMode'
+    | 'patrolRouteStep'
+    | 'patrolPauseTimer'
+    | 'patrolFacingYaw'
+    | 'engagingZombieIndex'
+    | 'patrolFullRing'
+    | 'spawnApproachIndex'
+  >,
+  dt: number,
+  pierUnlocked: boolean,
+  armory: ArmoryDoorSystem,
+  rombies?: readonly RiotTauntRombieCandidate[],
+  out: CirclePushResult = { x: 0, z: 0 },
+  aliveCount = 2
+): CirclePushResult {
+  npc.isInsideArmory = isInsideArmory(npc.x, npc.z);
+  npc.doorClearanceMode = false;
+
+  if (aliveCount <= 1 && !npc.patrolFullRing) {
+    npc.patrolFullRing = true;
+    // Snap full-ring step to nearest perimeter waypoint
+    let nearestWp = 0;
+    let nearestDistSq = Infinity;
+    for (let w = 0; w < RIOT_PERIMETER_WAYPOINTS.length; w++) {
+      const wp = RIOT_PERIMETER_WAYPOINTS[w];
+      const dSq = (wp.x - npc.x) * (wp.x - npc.x) + (wp.z - npc.z) * (wp.z - npc.z);
+      if (dSq < nearestDistSq) {
+        nearestDistSq = dSq;
+        nearestWp = w;
+      }
+    }
+    npc.patrolRouteStep = nearestWp;
+    npc.spawnApproachIndex = RIOT_NPC_SPAWN_APPROACH_ROUTES[npc.index === 0 ? 0 : 1].length;
+  }
+
+  const slotIdx = npc.index === 0 ? 0 : 1;
+  const approachRoute = RIOT_NPC_SPAWN_APPROACH_ROUTES[slotIdx];
+  const usingApproach = !npc.patrolFullRing && npc.spawnApproachIndex < approachRoute.length;
+  const route = npc.patrolFullRing ? RIOT_FULL_RING_ROUTE : RIOT_NPC_PATROL_ROUTES[slotIdx];
+  const wpIndex = usingApproach
+    ? approachRoute[npc.spawnApproachIndex]
+    : route[npc.patrolRouteStep % route.length];
+  const wp = RIOT_PERIMETER_WAYPOINTS[wpIndex] ?? RIOT_PERIMETER_WAYPOINTS[0];
+
+  // Scan for closest active exterior zombie within 6.5m engageRangeM
+  let engageIdx = -1;
+  let bestDistSq = RIOT_DUO_CONFIG.engageRangeM * RIOT_DUO_CONFIG.engageRangeM;
+  if (rombies) {
+    for (let i = 0; i < rombies.length; i++) {
+      const r = rombies[i];
+      if (!r.active || r.isDying || r.isVaultingWindow) continue;
+      if (getRoomZone(r.x, r.z) !== 'exterior') continue;
+      const dx = r.x - npc.x;
+      const dz = r.z - npc.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > bestDistSq) continue;
+      bestDistSq = dSq;
+      engageIdx = i;
+    }
+  }
+
+  npc.engagingZombieIndex = engageIdx;
+  if (engageIdx >= 0 && rombies) {
+    const zmb = rombies[engageIdx];
+    npc.patrolPauseTimer = 0;
+    const dx = zmb.x - npc.x;
+    const dz = zmb.z - npc.z;
+    const dist = Math.hypot(dx, dz);
+    const ux = dist > 1e-4 ? dx / dist : 0;
+    const uz = dist > 1e-4 ? dz / dist : 1;
+    // Step into shield-bash standoff (1.25m in front of zombie)
+    const standoff = 1.25;
+    out.x = dist > standoff ? zmb.x - ux * standoff : npc.x;
+    out.z = dist > standoff ? zmb.z - uz * standoff : npc.z;
+    npc.patrolFacingYaw = Math.atan2(ux, uz);
+    resolveArenaMovement(out.x, out.z, RIOT_DUO_CONFIG.radius, pierUnlocked, undefined, out);
+    armory.resolveCircleCollision(out.x, out.z, RIOT_DUO_CONFIG.radius, true, out);
+    return out;
+  }
+
+  // Advance perimeter waypoint or pause facing outward at window
+  if (npc.patrolPauseTimer > 0) {
+    npc.patrolPauseTimer = Math.max(0, npc.patrolPauseTimer - Math.max(0, dt));
+    out.x = wp.x;
+    out.z = wp.z;
+    npc.patrolFacingYaw = wp.outwardYaw;
+    if (npc.patrolPauseTimer === 0) {
+      if (usingApproach) {
+        npc.spawnApproachIndex += 1;
+      } else {
+        npc.patrolRouteStep = (npc.patrolRouteStep + 1) % route.length;
+      }
+    }
+  } else {
+    const dx = wp.x - npc.x;
+    const dz = wp.z - npc.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= RIOT_DUO_CONFIG.waypointReachM) {
+      if (!usingApproach && wp.windowId >= 0) {
+        npc.patrolPauseTimer = npc.index === 0 ? 1.8 : 2.2;
+        npc.patrolFacingYaw = wp.outwardYaw;
+      } else if (usingApproach) {
+        npc.spawnApproachIndex += 1;
+      } else {
+        npc.patrolRouteStep = (npc.patrolRouteStep + 1) % route.length;
+      }
+      out.x = wp.x;
+      out.z = wp.z;
+    } else {
+      out.x = wp.x;
+      out.z = wp.z;
+      npc.patrolFacingYaw = Math.atan2(dx, dz);
+    }
+  }
+
+  resolveArenaMovement(out.x, out.z, RIOT_DUO_CONFIG.radius, pierUnlocked, undefined, out);
+  armory.resolveCircleCollision(out.x, out.z, RIOT_DUO_CONFIG.radius, true, out);
+  return out;
+}
+
+/**
+ * Compatibility wrapper preserving existing symbol while routing through outside-perimeter patrol.
  */
 export function computeRiotInterceptGoal(
-  playerX: number,
-  playerZ: number,
-  playerYaw: number,
-  npc: Pick<RiotDuoNpcState, 'x' | 'z' | 'flankSign' | 'nearestAggroZombieIndex' | 'isInsideArmory' | 'doorClearanceMode'>,
+  _playerX: number,
+  _playerZ: number,
+  _playerYaw: number,
+  npc: RiotDuoNpcState,
   pierUnlocked: boolean,
   armory: ArmoryDoorSystem,
   rombies?: readonly RiotTauntRombieCandidate[],
   out: CirclePushResult = { x: 0, z: 0 }
 ): CirclePushResult {
-  const playerZone = getRoomZone(playerX, playerZ);
-  const npcZone = getRoomZone(npc.x, npc.z);
-  const playerIn = playerZone === 'armory';
-  npc.isInsideArmory = npcZone === 'armory';
-  npc.doorClearanceMode = false;
-
-  if (playerZone !== npcZone) {
-    let targetDoor = armory.doors[0];
-    let bestDoorDistSq = Infinity;
-    for (let i = 0; i < armory.doors.length; i++) {
-      const d = armory.doors[i];
-      if (!d.unlocked) continue;
-      // Prefer door connecting either the player's room or the NPC's room
-      const matchesRoom =
-        d.targetRoom === playerZone ||
-        d.targetRoom === npcZone ||
-        (playerZone === 'exterior' || npcZone === 'exterior');
-      const dx = npc.x - d.x;
-      const dz = npc.z - d.z;
-      const dSq = dx * dx + dz * dz - (matchesRoom ? 100 : 0);
-      if (dSq < bestDoorDistSq) {
-        bestDoorDistSq = dSq;
-        targetDoor = d;
-      }
-    }
-    if (targetDoor && targetDoor.unlocked) {
-      const laneOffset = npc.flankSign * 0.22;
-      if (targetDoor.axis === 'x') {
-        const crossSign = playerZ >= targetDoor.z ? 1 : -1;
-        if (Math.abs(npc.x - targetDoor.x) > 0.44 && (npc.z - targetDoor.z) * crossSign < -0.3) {
-          out.x = targetDoor.x + laneOffset;
-          out.z = targetDoor.z - crossSign * 0.95;
-        } else {
-          out.x = targetDoor.x + laneOffset;
-          out.z = targetDoor.z + crossSign * 1.35;
-        }
-      } else {
-        const crossSign = playerX >= targetDoor.x ? 1 : -1;
-        if (Math.abs(npc.z - targetDoor.z) > 0.44 && (npc.x - targetDoor.x) * crossSign < -0.3) {
-          out.x = targetDoor.x - crossSign * 0.95;
-          out.z = targetDoor.z + laneOffset;
-        } else {
-          out.x = targetDoor.x + crossSign * 1.35;
-          out.z = targetDoor.z + laneOffset;
-        }
-      }
-      const doorDistSq =
-        (npc.x - targetDoor.x) * (npc.x - targetDoor.x) +
-        (npc.z - targetDoor.z) * (npc.z - targetDoor.z);
-      if (doorDistSq <= 2.8 * 2.8) {
-        npc.doorClearanceMode = true;
-      }
-      const rUse = npc.doorClearanceMode ? RIOT_DUO_CONFIG.doorClearanceRadius : RIOT_DUO_CONFIG.radius;
-      resolveArenaMovement(out.x, out.z, rUse, pierUnlocked, undefined, out);
-      return out;
-    }
-  }
-
-  const fwdX = -Math.sin(playerYaw);
-  const fwdZ = -Math.cos(playerYaw);
-  const rightX = Math.cos(playerYaw);
-  const rightZ = -Math.sin(playerYaw);
-
-  // Locate primary threat for this NPC (assigned aggro target or closest active zombie)
-  let threatX = 0;
-  let threatZ = 0;
-  let hasThreat = false;
-
-  if (rombies && npc.nearestAggroZombieIndex >= 0) {
-    const t = rombies[npc.nearestAggroZombieIndex];
-    if (t && t.active && !t.isDying) {
-      threatX = t.x;
-      threatZ = t.z;
-      hasThreat = true;
-    }
-  }
-
-  if (!hasThreat && rombies) {
-    let bestScore = Infinity;
-    for (let i = 0; i < rombies.length; i++) {
-      const r = rombies[i];
-      if (!r.active || r.isDying) continue;
-      const sameRoomBonus = isInsideArmory(r.x, r.z) === playerIn ? 0 : 4.5;
-      const d = Math.hypot(r.x - playerX, r.z - playerZ) + sameRoomBonus;
-      if (d < bestScore) {
-        bestScore = d;
-        threatX = r.x;
-        threatZ = r.z;
-        hasThreat = true;
-      }
-    }
-  }
-
-  let rawX: number;
-  let rawZ: number;
-  if (hasThreat) {
-    const dx = threatX - playerX;
-    const dz = threatZ - playerZ;
-    const dist = Math.hypot(dx, dz);
-    const ux = dist > 1e-4 ? dx / dist : fwdX;
-    const uz = dist > 1e-4 ? dz / dist : fwdZ;
-    const perpX = -uz;
-    const perpZ = ux;
-    const maxStand = playerIn ? 2.25 : RIOT_DUO_CONFIG.interceptDistM;
-    const standOff = Math.min(maxStand, Math.max(RIOT_DUO_CONFIG.interceptMinDistM, dist * 0.52));
-    const spread = playerIn ? 0.48 : 0.62;
-    rawX = playerX + ux * standOff + perpX * npc.flankSign * spread;
-    rawZ = playerZ + uz * standOff + perpZ * npc.flankSign * spread;
-  } else {
-    const readyDist = playerIn ? 1.85 : 2.15;
-    const readySpread = playerIn ? 0.68 : 0.85;
-    rawX = playerX + fwdX * readyDist + rightX * npc.flankSign * readySpread;
-    rawZ = playerZ + fwdZ * readyDist + rightZ * npc.flankSign * readySpread;
-  }
-
-  resolveArenaMovement(rawX, rawZ, RIOT_DUO_CONFIG.radius, pierUnlocked, undefined, out);
-  armory.resolveCircleCollision(out.x, out.z, RIOT_DUO_CONFIG.radius, false, out);
-
-  // Keep guard goal on the player's side of the Armory wall if clamped across
-  if (isInsideArmory(out.x, out.z) !== playerIn) {
-    out.x = playerX + fwdX * 1.15 + rightX * npc.flankSign * 0.55;
-    out.z = playerZ + fwdZ * 1.15 + rightZ * npc.flankSign * 0.55;
-    resolveArenaMovement(out.x, out.z, RIOT_DUO_CONFIG.radius, pierUnlocked, undefined, out);
-    armory.resolveCircleCollision(out.x, out.z, RIOT_DUO_CONFIG.radius, false, out);
-    if (isInsideArmory(out.x, out.z) !== playerIn) {
-      out.x = playerX;
-      out.z = playerZ;
-    }
-  }
-
-  return out;
+  return computeRiotPerimeterGoal(npc, 0, pierUnlocked, armory, rombies, out, 2);
 }
 
 /**
@@ -388,7 +454,8 @@ export function assignRiotDuoTaunts(
         if (!r.active || r.isDying || r.targetRiotIndex >= 0) continue;
         const dPlayer = Math.hypot(r.x - playerX, r.z - playerZ);
         const dNpc = Math.hypot(r.x - npc.x, r.z - npc.z);
-        const score = dPlayer + dNpc;
+        const isExt = getRoomZone(r.x, r.z) === 'exterior';
+        const score = isExt && dNpc <= 10.0 ? dNpc - 8.0 : dNpc + dPlayer * 0.25;
         if (score < bestScore) {
           bestScore = score;
           bestZ = i;
@@ -737,22 +804,33 @@ export class RiotDuoSystem {
   }
 
   public spawnDuo(
-    originX: number,
-    originZ: number,
-    playerYaw: number
+    originX = 0,
+    originZ = 8.9,
+    _playerYaw = 0
   ): void {
-    const fwdX = -Math.sin(playerYaw);
-    const fwdZ = -Math.cos(playerYaw);
-    const rightX = Math.cos(playerYaw);
-    const rightZ = -Math.sin(playerYaw);
+    const startPositions: readonly [{ x: number; z: number; yaw: number }, { x: number; z: number; yaw: number }] = [
+      {
+        x: Math.abs(originX) > 2 ? originX - 1.2 : 0.0,
+        z: Math.max(8.6, originZ),
+        yaw: 0,
+      },
+      {
+        x: Math.max(4.2, originX + 2.4),
+        z: Math.max(8.6, originZ),
+        yaw: Math.PI / 2,
+      },
+    ];
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       Object.assign(npc, createInitialRiotNpcState(i));
       npc.lifecycle = 'active';
-      npc.x = originX + rightX * npc.flankSign * 1.45 + fwdX * 0.25;
-      npc.z = originZ + rightZ * npc.flankSign * 1.45 + fwdZ * 0.25;
-      npc.yaw = Math.atan2(fwdX, fwdZ);
+      const sp = startPositions[i];
+      resolveArenaMovement(sp.x, sp.z, RIOT_DUO_CONFIG.radius, false, undefined, _npcPush);
+      npc.x = _npcPush.x;
+      npc.z = _npcPush.z;
+      npc.yaw = sp.yaw;
+      npc.patrolFacingYaw = sp.yaw;
       npc.isInsideArmory = isInsideArmory(npc.x, npc.z);
 
       const rig = this.rigs[i];
@@ -883,6 +961,7 @@ export class RiotDuoSystem {
     const fwdX = -Math.sin(playerYaw);
     const fwdZ = -Math.cos(playerYaw);
 
+    const aliveCount = this.getAliveCount();
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       const rig = this.rigs[i];
@@ -908,6 +987,7 @@ export class RiotDuoSystem {
           npc.vx = 0;
           npc.vz = 0;
           npc.nearestAggroZombieIndex = -1;
+          npc.engagingZombieIndex = -1;
           rig.root.visible = false;
           rig.hpBarBg.visible = false;
           rig.hpBarFill.visible = false;
@@ -936,16 +1016,15 @@ export class RiotDuoSystem {
         }
       }
 
-      // Compute front-line shield-wall intercept goal (or Armory doorway follow route)
-      computeRiotInterceptGoal(
-        playerX,
-        playerZ,
-        playerYaw,
+      // Compute outside-perimeter patrol goal & exterior zombie engagement
+      computeRiotPerimeterGoal(
         npc,
+        dt,
         pierUnlocked,
         armory,
         rombies,
-        _interceptGoal
+        _interceptGoal,
+        aliveCount
       );
 
       const toGoalX = _interceptGoal.x - npc.x;
@@ -954,8 +1033,8 @@ export class RiotDuoSystem {
 
       let targetVx = 0;
       let targetVz = 0;
-      if (distGoal > 0.22 && npc.lifecycle === 'active') {
-        const speedScale = Math.min(1.25, Math.max(0.45, distGoal / 1.3));
+      if (distGoal > 0.22 && npc.lifecycle === 'active' && npc.patrolPauseTimer <= 0) {
+        const speedScale = Math.min(1.15, Math.max(0.45, distGoal / 1.3));
         targetVx = (toGoalX / distGoal) * RIOT_DUO_CONFIG.moveSpeed * speedScale;
         targetVz = (toGoalZ / distGoal) * RIOT_DUO_CONFIG.moveSpeed * speedScale;
       }
@@ -967,23 +1046,16 @@ export class RiotDuoSystem {
       npc.x += npc.vx * dt;
       npc.z += npc.vz * dt;
 
-      const moveRadius = npc.doorClearanceMode
-        ? RIOT_DUO_CONFIG.doorClearanceRadius
-        : RIOT_DUO_CONFIG.radius;
+      const moveRadius = RIOT_DUO_CONFIG.radius;
       resolveArenaMovement(npc.x, npc.z, moveRadius, pierUnlocked, undefined, _npcPush);
       barricades.resolveCircleCollision(_npcPush.x, _npcPush.z, moveRadius, _npcPush);
-      armory.resolveCircleCollision(_npcPush.x, _npcPush.z, moveRadius, false, _npcPush);
+      armory.resolveCircleCollision(_npcPush.x, _npcPush.z, moveRadius, true, _npcPush);
       npc.x = _npcPush.x;
       npc.z = _npcPush.z;
       npc.isInsideArmory = isInsideArmory(npc.x, npc.z);
 
-      // Keep partners gently separated outside narrow doorway crossings
-      if (
-        i === 1 &&
-        this.npcs[0].lifecycle !== 'inactive' &&
-        !npc.doorClearanceMode &&
-        !this.npcs[0].doorClearanceMode
-      ) {
+      // Keep partners gently separated if they pass each other on the perimeter
+      if (i === 1 && this.npcs[0].lifecycle !== 'inactive') {
         const other = this.npcs[0];
         const dx = npc.x - other.x;
         const dz = npc.z - other.z;
@@ -1022,17 +1094,16 @@ export class RiotDuoSystem {
         rig.shieldMat.emissive.setHex(0x000000);
       }
 
-      // Rotate front riot shield cleanly toward assigned/nearest threat (or outward forward)
-      let lookX = fwdX;
-      let lookZ = fwdZ;
-      if (rombies && npc.nearestAggroZombieIndex >= 0) {
-        const threat = rombies[npc.nearestAggroZombieIndex];
+      // Rotate front riot shield cleanly toward engaged/nearest exterior threat or patrol outward yaw
+      let targetYaw = npc.patrolFacingYaw;
+      const focusIdx =
+        npc.engagingZombieIndex >= 0 ? npc.engagingZombieIndex : npc.nearestAggroZombieIndex;
+      if (rombies && focusIdx >= 0) {
+        const threat = rombies[focusIdx];
         if (threat && threat.active && !threat.isDying) {
-          lookX = threat.x - npc.x;
-          lookZ = threat.z - npc.z;
+          targetYaw = Math.atan2(threat.x - npc.x, threat.z - npc.z);
         }
       }
-      const targetYaw = Math.atan2(lookX, lookZ);
       let diff = targetYaw - npc.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;

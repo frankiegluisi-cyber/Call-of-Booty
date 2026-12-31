@@ -1290,6 +1290,13 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
   );
 }
 
+export const DESKTOP_MOUSE_MAX_DELTA = 120;
+export const DESKTOP_PITCH_LIMIT_RAD = 1.35;
+
+export function clampLookPitch(pitch: number, limit = DESKTOP_PITCH_LIMIT_RAD): number {
+  return Math.max(-limit, Math.min(limit, pitch));
+}
+
 export interface MousePointerTrackState {
   lastClientX: number | null;
   lastClientY: number | null;
@@ -1316,9 +1323,9 @@ export function resolveInitialControlMode(
 }
 
 /**
- * Computes clamped camera-look deltas for both Pointer Lock and unlocked free mouse-pointer
- * tracking (no left-click hold required), writing into an optional reusable output object
- * so mousemove stays zero-allocation in gameplay.
+ * Computes clamped camera-look deltas for both Pointer Lock and unlocked/drag mouse
+ * tracking, rejecting sudden spike deltas (> maxJump, default 120px) to eliminate
+ * 180-degree camera snaps on lock or alt-tab.
  */
 export function computeDesktopMouseAimDelta(
   tracker: MousePointerTrackState,
@@ -1327,14 +1334,19 @@ export function computeDesktopMouseAimDelta(
   movementY: number,
   clientX: number,
   clientY: number,
-  maxStep = 80,
-  maxJump = 220,
+  maxStep = DESKTOP_MOUSE_MAX_DELTA,
+  maxJump = DESKTOP_MOUSE_MAX_DELTA,
   out: MouseAimDeltaResult = { dx: 0, dy: 0, applied: false }
 ): MouseAimDeltaResult {
   if (isPointerLocked) {
     tracker.lastClientX = null;
     tracker.lastClientY = null;
-    if (Math.abs(movementX) > maxJump || Math.abs(movementY) > maxJump) {
+    if (
+      !Number.isFinite(movementX) ||
+      !Number.isFinite(movementY) ||
+      Math.abs(movementX) > maxJump ||
+      Math.abs(movementY) > maxJump
+    ) {
       out.dx = 0;
       out.dy = 0;
       out.applied = false;
@@ -1353,6 +1365,8 @@ export function computeDesktopMouseAimDelta(
 
   if (prevX === null || prevY === null) {
     if (
+      Number.isFinite(movementX) &&
+      Number.isFinite(movementY) &&
       (movementX !== 0 || movementY !== 0) &&
       Math.abs(movementX) <= maxStep &&
       Math.abs(movementY) <= maxStep
@@ -1370,7 +1384,12 @@ export function computeDesktopMouseAimDelta(
 
   const rawDx = clientX - prevX;
   const rawDy = clientY - prevY;
-  if (Math.abs(rawDx) > maxJump || Math.abs(rawDy) > maxJump) {
+  if (
+    !Number.isFinite(rawDx) ||
+    !Number.isFinite(rawDy) ||
+    Math.abs(rawDx) > maxJump ||
+    Math.abs(rawDy) > maxJump
+  ) {
     out.dx = 0;
     out.dy = 0;
     out.applied = false;

@@ -1738,7 +1738,21 @@ export class ObjectPools {
     for (let i = 0; i < this.rombies.length; i++) {
       const r = this.rombies[i];
       if (!r.active || r.isDying || !r.rig.glbMixer) continue;
-      r.rig.glbMixer.update(dt * Math.max(0.65, r.speed / 2.8));
+      let rate: number;
+      if (r.stunTimer > 0) {
+        rate = 0.35;
+      } else if (r.attackState === 'windup') {
+        rate = 1.35;
+      } else if (r.attackState === 'lunge') {
+        rate = 1.85;
+      } else if (r.attackState === 'recover') {
+        rate = 0.65;
+      } else {
+        const moveSpeed = Math.hypot(r.vx, r.vz);
+        const effSpeed = moveSpeed > 0.15 ? moveSpeed : r.speed;
+        rate = THREE.MathUtils.clamp(effSpeed / 1.9, 0.72, 2.25);
+      }
+      r.rig.glbMixer.update(dt * rate);
     }
   }
 

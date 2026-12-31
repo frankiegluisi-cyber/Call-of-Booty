@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ArmoryDoorSystem, isInsideArmory, unlockArmoryDoor } from './armory';
+import { ArmoryDoorSystem, getRoomZone, isInsideArmory, unlockArmoryDoor } from './armory';
 import { BarricadeSystem } from './barricades';
 import { CONFIG } from './config';
 import { createHitResult, HitboxTarget, raycastRombies } from './hitboxes';
@@ -9,7 +9,7 @@ import {
   assignRiotDuoTaunts,
   computeRiotBashDamage,
   computeRiotBombZombieDamage,
-  computeRiotInterceptGoal,
+  computeRiotPerimeterGoal,
   createInitialRiotNpcState,
   getShieldIntegrityStage,
   getShieldRemainingHits,
@@ -23,6 +23,8 @@ import {
   RIOT_DUO_COST,
   RIOT_FADE_OPACITY,
   RIOT_FADE_PROXIMITY_M,
+  RIOT_NPC_PATROL_ROUTES,
+  RIOT_PERIMETER_WAYPOINTS,
   RIOT_SHIELD_MAX_HITS,
   RIOT_VIEW_CONE_DOT,
   RiotDuoNpcState,
@@ -31,7 +33,7 @@ import {
   stepRiotViewTransparency,
   tryTriggerRiotShieldBash,
 } from './riotDuo';
-import { createInitialGameState, tryHireRiotDuo } from './state';
+import { createInitialGameState, resolveArenaMovement, tryHireRiotDuo } from './state';
 
 function makeTauntZombie(
   index: number,
@@ -75,88 +77,129 @@ test('Riot Duo terminal sits on exterior front Armory pier and enforces 1,000 Do
   assert.equal(state.doubloons, 1500);
 });
 
-test('Riot Duo intercepts proactively between player and zombie, fades in proximity or view cone, and passes player shots straight through', () => {
+test('Riot Duo outer perimeter waypoints are strictly exterior, wall-safe, and cover all 6 ARMORY_WINDOWS', () => {
   const scene = new THREE.Scene();
   const armory = new ArmoryDoorSystem(scene);
+  const out = { x: 0, z: 0 };
+
+  assert.equal(RIOT_PERIMETER_WAYPOINTS.length, 14);
+  for (let i = 0; i < RIOT_PERIMETER_WAYPOINTS.length; i++) {
+    const wp = RIOT_PERIMETER_WAYPOINTS[i];
+    assert.equal(getRoomZone(wp.x, wp.z), 'exterior', `WP ${i} must be strictly exterior`);
+
+    resolveArenaMovement(wp.x, wp.z, RIOT_DUO_CONFIG.radius, false, undefined, out);
+    armory.resolveCircleCollision(out.x, out.z, RIOT_DUO_CONFIG.radius, true, out);
+    assert.ok(
+      Math.hypot(out.x - wp.x, out.z - wp.z) < 0.05,
+      `WP ${i} (${wp.x}, ${wp.z}) clipped obstacle/wall -> (${out.x}, ${out.z})`
+    );
+
+    const kioskDist = Math.hypot(
+      wp.x - CONFIG.ARMORY_RIOT_KIOSK_POS.x,
+      wp.z - CONFIG.ARMORY_RIOT_KIOSK_POS.z
+    );
+    assert.ok(kioskDist > 1.2, `WP ${i} too close to Riot Kiosk`);
+  }
+
+  // Verify split routes cover all 6 ARMORY_WINDOWS (0, 5, 2 on NPC 0; 1, 3, 4 on NPC 1)
+  const npc0Windows = new Set(
+    RIOT_NPC_PATROL_ROUTES[0].map((idx) => RIOT_PERIMETER_WAYPOINTS[idx].windowId).filter((id) => id >= 0)
+  );
+  const npc1Windows = new Set(
+    RIOT_NPC_PATROL_ROUTES[1].map((idx) => RIOT_PERIMETER_WAYPOINTS[idx].windowId).filter((id) => id >= 0)
+  );
+  assert.deepEqual(Array.from(npc0Windows).sort(), [0, 2, 5]);
+  assert.deepEqual(Array.from(npc1Windows).sort(), [1, 3, 4]);
+
+  // View-cone transparency & proximity fade + zero friendly-fire raycast pass-through remain intact
   const npc = createInitialRiotNpcState(0);
   npc.lifecycle = 'active';
-  npc.x = -1.0;
-  npc.z = 11.0;
-
-  // Threat directly North of player -> NPC positions proactively between player (0, 14) and zombie (0, 7)
-  const zombies: RiotTauntRombieCandidate[] = [makeTauntZombie(0, 0, 7.0)];
-  npc.nearestAggroZombieIndex = 0;
-  const goal = computeRiotInterceptGoal(0, 14.0, 0, npc, false, armory, zombies);
-  assert.ok(goal.z < 14.0 && goal.z > 7.0, 'NPC must stand between player and zombie');
-  assert.ok(Math.abs(goal.x) < 1.2, 'NPC acts as front-line shield wall without flank avoidance');
-
-  // View-cone transparency (dot > 0.88 within 12m) & proximity (< 2.6m) with hysteresis
   npc.x = 0;
   npc.z = 8.0; // 6m ahead of player at (0, 14) facing -Z (0, -1)
   stepRiotViewTransparency(npc, 0, 14.0, 0, -1, 1.0);
   assert.equal(npc.isFaded, true);
   assert.ok(Math.abs(npc.opacity - RIOT_FADE_OPACITY) < 0.02);
 
-  // Hysteresis band: looking slightly aside (dot ~0.85, > 0.83 exit threshold) stays faded
   const diagLen = Math.hypot(0.52, -0.85);
   stepRiotViewTransparency(npc, 0, 14.0, 0.52 / diagLen, -0.85 / diagLen, 0.5);
   assert.equal(npc.isFaded, true);
 
-  // Looking away completely -> restores full opacity
   stepRiotViewTransparency(npc, 0, 14.0, 0, 1, 2.0);
   assert.equal(npc.isFaded, false);
   assert.equal(npc.opacity, 1.0);
 
-  // Proximity < 2.6m fades even when NPC is behind player
   npc.x = 0;
-  npc.z = 16.0; // 2.0m behind player facing -Z
+  npc.z = 16.0;
   stepRiotViewTransparency(npc, 0, 14.0, 0, -1, 1.0);
   assert.equal(npc.isFaded, true);
   assert.equal(isRiotNpcPassThrough(RIOT_FADE_PROXIMITY_M - 0.2), true);
   assert.equal(isRiotNpcPassThrough(RIOT_FADE_PROXIMITY_M + 0.2), false);
 
-  // Player raycast shots pass directly through living Riot Shield NPCs with zero friendly fire
   const targets: HitboxTarget[] = [{ id: 0, active: true, x: 0, y: 0, z: 7.0, scale: 1.0 }];
   const hitOut = createHitResult();
-  const origin = new THREE.Vector3(0, 1.4, 14.0);
-  const dir = new THREE.Vector3(0, 0, -1);
-  // NPC sits directly on the line of fire at (0, 10.5), yet raycast hits zombie behind at z = 7.0
-  assert.equal(raycastRombies(origin, dir, targets, 1, 40, hitOut), true);
+  assert.equal(
+    raycastRombies(new THREE.Vector3(0, 1.4, 14.0), new THREE.Vector3(0, 0, -1), targets, 1, 40, hitOut),
+    true
+  );
   assert.equal(hitOut.targetIndex, 0);
   assert.ok(RIOT_VIEW_CONE_DOT === 0.88);
 
   armory.dispose();
 });
 
-test('Riot Duo follows player cleanly inside and back outside unlocked Armory doorway', () => {
+test('Riot Duo patrols outside Armory perimeter, pauses outward at windows, and engages/bashes exterior zombies within 6.5m', () => {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera();
   const armory = new ArmoryDoorSystem(scene);
   const bars = new BarricadeSystem(scene, 6);
   const sys = new RiotDuoSystem(scene);
 
-  const westDoor = armory.doors[0];
-  unlockArmoryDoor(westDoor);
-  // Spawn duo inside Room A west of West Door, player walks inside Armory
-  sys.spawnDuo(westDoor.x - 2.4, westDoor.z, 0);
-  const playerInsideX = westDoor.x + 2.4;
-  const playerInsideZ = westDoor.z;
-  assert.equal(isInsideArmory(playerInsideX, playerInsideZ), true);
+  unlockArmoryDoor(armory.doors[0]);
+  sys.spawnDuo(CONFIG.ARMORY_RIOT_KIOSK_POS.x, CONFIG.ARMORY_RIOT_KIOSK_POS.z + 1.55, 0);
 
-  for (let step = 0; step < 90; step++) {
-    sys.update(1 / 30, camera, playerInsideX, playerInsideZ, 0, false, armory, bars);
+  // Step for 4 seconds with no zombies: both NPCs stay strictly exterior and advance along perimeter
+  for (let step = 0; step < 120; step++) {
+    sys.update(1 / 30, camera, 0, 1.5, 0, false, armory, bars);
+    assert.equal(getRoomZone(sys.npcs[0].x, sys.npcs[0].z), 'exterior');
+    assert.equal(getRoomZone(sys.npcs[1].x, sys.npcs[1].z), 'exterior');
   }
-  assert.equal(isInsideArmory(sys.npcs[0].x, sys.npcs[0].z), true);
-  assert.equal(isInsideArmory(sys.npcs[1].x, sys.npcs[1].z), true);
+  assert.ok(sys.npcs[1].x > 10.0, 'NPC 1 should patrol East toward Room B / Window 4');
 
-  // Player exits back into Room A (Powder Magazine) -> duo follows cleanly through West doorway
-  const playerOutsideX = westDoor.x - 3.2;
-  assert.equal(isInsideArmory(playerOutsideX, playerInsideZ), false);
-  for (let step = 0; step < 90; step++) {
-    sys.update(1 / 30, camera, playerOutsideX, playerInsideZ, 0, false, armory, bars);
+  // Verify window pause timer triggers in 1.5s..2.5s range at window waypoint
+  const testNpc = createInitialRiotNpcState(0);
+  testNpc.lifecycle = 'active';
+  testNpc.x = RIOT_PERIMETER_WAYPOINTS[0].x;
+  testNpc.z = RIOT_PERIMETER_WAYPOINTS[0].z;
+  computeRiotPerimeterGoal(testNpc, 1 / 30, false, armory, [], { x: 0, z: 0 }, 2);
+  assert.ok(
+    testNpc.patrolPauseTimer >= RIOT_DUO_CONFIG.windowPauseMinS &&
+      testNpc.patrolPauseTimer <= RIOT_DUO_CONFIG.windowPauseMaxS
+  );
+
+  // Place an exterior zombie 4.0m from NPC 0 and verify engagement + shield bash
+  const zombies: RiotTauntRombieCandidate[] = [
+    makeTauntZombie(0, sys.npcs[0].x, sys.npcs[0].z + 4.0),
+  ];
+  let bashCount = 0;
+  for (let step = 0; step < 60; step++) {
+    sys.update(
+      1 / 30,
+      camera,
+      0,
+      1.5,
+      0,
+      false,
+      armory,
+      bars,
+      zombies,
+      undefined,
+      () => {
+        bashCount++;
+      },
+      1
+    );
   }
-  assert.equal(isInsideArmory(sys.npcs[0].x, sys.npcs[0].z), false);
-  assert.equal(isInsideArmory(sys.npcs[1].x, sys.npcs[1].z), false);
+  assert.ok(bashCount >= 1, 'Riot NPC should intercept and shield-bash exterior zombie within 6.5m');
 
   sys.dispose();
   bars.dispose();

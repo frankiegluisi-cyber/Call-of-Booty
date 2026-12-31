@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 const GLB_ASSET_MAP: Record<string, string> = {
   'zombie_walk.glb': 'animated_scary_zombie_walking_loop (1).glb',
+  'polyart_zombies.glb': 'polyart_zombies_with_animations_free_pack (1).glb',
+  'weapons_pack.glb': 'weapons_pack_lowpoly_pro (1).glb',
 };
 
 const DRACO_DIR = path.resolve(

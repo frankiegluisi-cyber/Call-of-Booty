@@ -13,9 +13,13 @@ import {
   calculateBallisticDamage,
   calculateWeaponSpreadDeg,
   calculateWeaponSpreadRad,
+  computeWeaponRecoilImpulse,
   createHoldBreathState,
   HoldBreathState,
+  resolveLastWeaponSwapTarget,
+  shouldAutoReloadWeapon,
   stepHoldBreath,
+  WeaponRecoilImpulse,
   WeaponSpec,
 } from './weapons';
 import {
@@ -33,11 +37,13 @@ import {
   buildHudSnapshot,
   calculateHitReward,
   calculateWaveConfig,
+  clampLookPitch,
   computeDesktopMouseAimDelta,
   computeShotPelletReward,
   computeTouchLookDelta,
   ControlMode,
   createInitialGameState,
+  DESKTOP_MOUSE_MAX_DELTA,
   findMeleeCutlassTarget,
   GameState,
   hasAnyWeaponNeedingAmmo,
@@ -207,6 +213,7 @@ function buildAdsProfile(
     hasScopeOverlay: spec.hasScopeOverlay === true,
     recoilKickZ: spec.recoilKickZ,
     recoilPitchDeg: spec.recoilPitchDeg,
+    recoilYawRangeDeg: spec.recoilYawRangeDeg,
     recoilRollDeg: spec.recoilRollDeg,
     recoilRecoveryRate: spec.recoilRecoveryRate,
     swayScale,
@@ -236,6 +243,12 @@ const WEAPON_ADS_PROFILES: Record<WeaponId, AdsWeaponProfile> = {
 
 const BEST_WAVE_STORAGE_KEY = 'cob_rombies_best_wave';
 const _mouseAimOut: MouseAimDeltaResult = { dx: 0, dy: 0, applied: false };
+const _recoilImpulseOut: WeaponRecoilImpulse = {
+  pitchVelRad: 0,
+  yawVelRad: 0,
+  rollVelRad: 0,
+  kickZ: 0,
+};
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -316,6 +329,7 @@ export class GameEngine {
   private dryFireCooldown = 0;
   private muzzleFlashTimer = 0;
   private muzzleFlashDuration = 0.048;
+  private muzzleFlashBaseScale = 1;
   private slideActionTimer = 0;
   private shotgunPumpTimer = 0;
   private chaingunSpinAngle = 0;
@@ -341,6 +355,8 @@ export class GameEngine {
   private adsHeld = false;
   private hadPointerLock = false;
   private skipNextMouseMove = false;
+  private mouseDragLookActive = false;
+  private pointerLockRejected = false;
   private mouseTrack: MousePointerTrackState = { lastClientX: null, lastClientY: null };
   private lastTouchInputMs = -10000;
 
@@ -429,6 +445,7 @@ export class GameEngine {
   private boundWheel: (e: WheelEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundPointerLockChange: () => void;
+  private boundPointerLockError: () => void;
   private boundBlur: () => void;
   private boundVisibilityChange: () => void;
   private boundTouchStartFallback: () => void;
@@ -640,6 +657,9 @@ export class GameEngine {
     this.boundWheel = this.handleWheel.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
+    this.boundPointerLockError = () => {
+      this.pointerLockRejected = true;
+    };
     this.boundBlur = this.clearInputs.bind(this);
     this.boundVisibilityChange = () => {
       if (document.hidden) this.clearInputs();
@@ -666,6 +686,7 @@ export class GameEngine {
     window.addEventListener('wheel', this.boundWheel, { passive: true });
     this.renderer.domElement.addEventListener('contextmenu', this.boundContextMenu);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
+    document.addEventListener('pointerlockerror', this.boundPointerLockError);
     window.addEventListener('blur', this.boundBlur);
     document.addEventListener('visibilitychange', this.boundVisibilityChange);
     window.addEventListener('touchstart', this.boundTouchStartFallback, { passive: true });
@@ -725,8 +746,15 @@ export class GameEngine {
 
   private syncBodyState(): void {
     document.body.dataset.state = this.state.phase;
+    if (this.state.phase !== 'playing') {
+      this.exitPointerLockSafe();
+    }
     this.renderer.domElement.style.cursor =
       this.state.phase === 'playing' && this.controlMode === 'desktop' ? 'crosshair' : 'default';
+  }
+
+  public unlockPointerLock(): void {
+    this.exitPointerLockSafe();
   }
 
   private seedTitleShowcaseRombies(): void {
@@ -856,12 +884,14 @@ export class GameEngine {
 
   public swapToLastOrNextWeapon(): void {
     if (this.state.phase !== 'playing') return;
-    const prev = this.state.lastWeapon;
-    if (prev && prev !== this.state.activeWeapon && this.state.ownedWeapons.includes(prev)) {
-      this.switchWeapon(prev);
-      return;
+    const target = resolveLastWeaponSwapTarget(
+      this.state.activeWeapon,
+      this.state.lastWeapon,
+      this.state.ownedWeapons
+    );
+    if (target) {
+      this.switchWeapon(target);
     }
-    this.cycleOwnedWeapon(1);
   }
 
   public switchWeapon(id: WeaponId): void {
@@ -1747,6 +1777,7 @@ export class GameEngine {
     this.mouseFireHeld = false;
     this.mouseFireJustPressed = false;
     this.adsHeld = false;
+    this.mouseDragLookActive = false;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.touchSprint = false;
@@ -1768,11 +1799,13 @@ export class GameEngine {
       if (document.pointerLockElement !== this.renderer.domElement) {
         const res = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
         if (res && typeof res.catch === 'function') {
-          res.catch(() => {});
+          res.catch(() => {
+            this.pointerLockRejected = true;
+          });
         }
       }
     } catch {
-      // Headless or browser restriction: game remains fully playable
+      this.pointerLockRejected = true;
     }
   }
 
@@ -1792,6 +1825,8 @@ export class GameEngine {
     this.mouseTrack.lastClientY = null;
     if (isLocked) {
       this.hadPointerLock = true;
+      this.pointerLockRejected = false;
+      this.mouseDragLookActive = false;
       this.skipNextMouseMove = true;
     } else if (this.hadPointerLock) {
       this.hadPointerLock = false;
@@ -1962,6 +1997,15 @@ export class GameEngine {
       }
     }
 
+    const isLocked = document.pointerLockElement === this.renderer.domElement;
+    const isDragging = this.mouseDragLookActive || (e.buttons & 7) !== 0;
+    if (!isLocked && !isDragging) {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest?.('button, input, select, [data-ui-interactive]')) {
+        return;
+      }
+    }
+
     if (this.skipNextMouseMove) {
       this.skipNextMouseMove = false;
       this.mouseTrack.lastClientX = e.clientX;
@@ -1969,7 +2013,6 @@ export class GameEngine {
       return;
     }
 
-    const isLocked = document.pointerLockElement === this.renderer.domElement;
     computeDesktopMouseAimDelta(
       this.mouseTrack,
       isLocked,
@@ -1977,21 +2020,21 @@ export class GameEngine {
       e.movementY,
       e.clientX,
       e.clientY,
-      80,
-      220,
+      DESKTOP_MOUSE_MAX_DELTA,
+      DESKTOP_MOUSE_MAX_DELTA,
       _mouseAimOut
     );
     if (!_mouseAimOut.applied) return;
 
-    const sens = this.crosshairAds.getMouseSensitivity(0.0022 * this.lookSensitivity);
+    const activeSpec = this.getActiveSpec();
+    const baseSens = 0.0022 * this.lookSensitivity;
+    const sens = this.state.isAds
+      ? Math.min(this.crosshairAds.getMouseSensitivity(baseSens), baseSens * activeSpec.adsSensitivityScale)
+      : this.crosshairAds.getMouseSensitivity(baseSens);
     const dYaw = -_mouseAimOut.dx * sens;
     const dPitch = -_mouseAimOut.dy * sens;
     this.yaw += dYaw;
-    this.pitch = THREE.MathUtils.clamp(
-      this.pitch + dPitch,
-      -Math.PI * 0.45,
-      Math.PI * 0.45
-    );
+    this.pitch = clampLookPitch(this.pitch + dPitch);
     this.crosshairAds.addLookInertia(dYaw, dPitch);
   }
 
@@ -2009,9 +2052,20 @@ export class GameEngine {
         return;
       }
     }
+    if (this.lastInputSource === 'gamepad') {
+      this.lastInputSource = 'desktop';
+      this.pushHudSnapshot();
+    }
     this.audio.unlock();
-    if (document.pointerLockElement !== this.renderer.domElement) {
+    const isCanvasTarget = e.target === this.renderer.domElement;
+    const isLocked = document.pointerLockElement === this.renderer.domElement;
+    if (e.button === 0 && isCanvasTarget && !isLocked && !this.pointerLockRejected) {
       this.requestPointerLockSafe();
+    }
+    if (!isLocked && isCanvasTarget) {
+      this.mouseDragLookActive = true;
+      this.mouseTrack.lastClientX = e.clientX;
+      this.mouseTrack.lastClientY = e.clientY;
     }
     if (e.button === 2 && this.barricades.isPlacing()) {
       this.barricades.cancelPlacement();
@@ -2032,6 +2086,9 @@ export class GameEngine {
   private handleMouseUp(e: MouseEvent): void {
     if (e.button === 0) this.mouseFireHeld = false;
     else if (e.button === 2) this.adsHeld = false;
+    if ((e.buttons & 7) === 0) {
+      this.mouseDragLookActive = false;
+    }
   }
 
   private getContextualPrompt(): {
@@ -3107,21 +3164,24 @@ export class GameEngine {
     );
     if (spec.id === 'chaingun' && this.chaingunSpinVel > 0.1) {
       const spinFactor = Math.min(1, this.chaingunSpinVel / 18.0);
-      spreadRad *= 1 - spinFactor * adsAlpha * 0.45;
+      spreadRad *= 1 - spinFactor * (0.18 + adsAlpha * 0.32);
     }
     this.shotBloomDeg = Math.min(spec.maxBloomDeg, this.shotBloomDeg + spec.bloomPerShotDeg);
     this.sustainedFireHeat = Math.min(1.0, this.sustainedFireHeat + (spec.semiAuto ? 0.14 : 0.1));
 
     // Spring-damped dual camera recoil kick (pitch climb + bounded yaw drift + heavy weapon roll)
-    const adsRecoilScale = 1 - adsAlpha * GUNPLAY_TUNING.camAdsRecoilDamp;
-    const heatScale = 1 + this.sustainedFireHeat * 0.28;
-    const pitchKickRad = spec.recoilPitchDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
-    const yawKickRad = (Math.random() - 0.5) * 2 * spec.recoilYawRangeDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
-    const rollKickRad = (Math.random() < 0.5 ? -1 : 1) * spec.recoilRollDeg * DEG_TO_RAD * adsRecoilScale;
-
-    this.camRecoilPitchVel += pitchKickRad * 10.5;
-    this.camRecoilYawVel += yawKickRad * 9.0;
-    this.camRecoilRollVel += rollKickRad * 11.5;
+    computeWeaponRecoilImpulse(
+      spec,
+      adsAlpha,
+      this.sustainedFireHeat,
+      Math.random(),
+      Math.random(),
+      _recoilImpulseOut
+    );
+    this.camRecoilPitchVel += _recoilImpulseOut.pitchVelRad;
+    this.camRecoilYawVel += _recoilImpulseOut.yawVelRad;
+    this.camRecoilRollVel += _recoilImpulseOut.rollVelRad;
+    this.recoilOffset = Math.min(0.08, this.recoilOffset + _recoilImpulseOut.kickZ * 0.32);
 
     const traumaKick =
       spec.id === 'sniper' || spec.id === 'shotgun' || spec.id === 'lavalauncher' || spec.id === 'harpoon_rail'
@@ -3148,7 +3208,8 @@ export class GameEngine {
     activeRig.muzzleFlash.visible = true;
     activeRig.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
     const adsFlashScale = 1 - adsAlpha * (1 - GUNPLAY_TUNING.muzzleFlashAdsScale);
-    activeRig.muzzleFlash.scale.setScalar((0.85 + Math.random() * 0.35) * adsFlashScale);
+    this.muzzleFlashBaseScale = (0.85 + Math.random() * 0.35) * adsFlashScale;
+    activeRig.muzzleFlash.scale.setScalar(this.muzzleFlashBaseScale);
     this.audio.playGunshot(spec.id);
     this.gamepad.rumble(
       traumaKick >= 0.25 ? 70 : 35,
@@ -3483,7 +3544,9 @@ export class GameEngine {
       }
     }
 
-    if (ammo.mag === 0) {
+    if (shouldAutoReloadWeapon(ammo.mag, ammo.reserve, this.state.isReloading)) {
+      this.burstRemaining = 0;
+      this.burstCooldown = 0;
       if (startWeaponReload(this.state)) {
         this.audio.playReloadClick();
       }
@@ -3792,7 +3855,9 @@ export class GameEngine {
         }
       } else {
         const taper = 0.4 + 0.6 * (this.muzzleFlashTimer / this.muzzleFlashDuration);
-        this.viewmodels[this.state.activeWeapon].muzzleFlash.scale.setScalar(taper);
+        this.viewmodels[this.state.activeWeapon].muzzleFlash.scale.setScalar(
+          this.muzzleFlashBaseScale * taper
+        );
       }
     }
     if (this.slideActionTimer > 0) {
@@ -3853,7 +3918,7 @@ export class GameEngine {
         }
         // Smart auto-reload on swapping to an empty magazine with reserve available
         const swappedAmmo = this.state.weaponAmmo[this.state.activeWeapon];
-        if (swappedAmmo.mag === 0 && swappedAmmo.reserve !== 0 && !this.state.isReloading) {
+        if (shouldAutoReloadWeapon(swappedAmmo.mag, swappedAmmo.reserve, this.state.isReloading)) {
           if (startWeaponReload(this.state)) {
             this.audio.playReloadClick();
             this.pushHudSnapshot();
@@ -4194,8 +4259,20 @@ export class GameEngine {
       this.weaponPivot.position.y -= swapDip * 0.24 * VIEWMODEL_SCALE;
       this.weaponPivot.rotation.x -= swapDip * 0.65;
     } else if (this.state.isReloading) {
-      this.weaponPivot.position.y -= 0.12 * VIEWMODEL_SCALE;
-      this.weaponPivot.rotation.x -= 0.45;
+      const totalDur = Math.max(0.05, this.state.reloadDuration || activeSpec.reloadTimeS);
+      const elapsedRatio = Math.max(0, Math.min(1, 1 - this.state.reloadTimer / totalDur));
+      const dipCurve =
+        elapsedRatio < 0.22
+          ? Math.sin((elapsedRatio / 0.22) * Math.PI * 0.5)
+          : elapsedRatio > 0.78
+          ? Math.cos(((elapsedRatio - 0.78) / 0.22) * Math.PI * 0.5)
+          : 1.0;
+      const seatRatio = activeSpec.reloadCancelRatio;
+      const seatDist = Math.abs(elapsedRatio - seatRatio);
+      const seatPunch = seatDist < 0.12 ? Math.cos((seatDist / 0.12) * Math.PI * 0.5) * 0.032 : 0;
+      this.weaponPivot.position.y -= (0.125 * dipCurve - seatPunch) * VIEWMODEL_SCALE;
+      this.weaponPivot.rotation.x -= 0.44 * dipCurve - seatPunch * 2.2;
+      this.weaponPivot.rotation.z += 0.16 * dipCurve;
     } else if (this.boltCycleTimer > 0 && this.boltCycleDuration > 0) {
       const bp = 1 - this.boltCycleTimer / this.boltCycleDuration;
       const boltArc = Math.sin(bp * Math.PI);
@@ -4234,7 +4311,7 @@ export class GameEngine {
     }
     if (liveRig.magMesh && liveRig.magBaseY !== undefined) {
       if (this.state.isReloading && this.state.reloadDuration > 0) {
-        const rp = Math.min(1, this.state.reloadTimer / this.state.reloadDuration);
+        const rp = Math.max(0, Math.min(1, 1 - this.state.reloadTimer / this.state.reloadDuration));
         const seatRatio = activeSpec.reloadCancelRatio;
         const dropNorm =
           rp < seatRatio
@@ -4607,7 +4684,8 @@ export class GameEngine {
           );
         },
       },
-      this.riotDuo.npcs
+      this.riotDuo.npcs,
+      this.state.isCursedTideWave
     );
 
     // 6. Imperative Zero-Churn Combat HUD (Floating Points, Directional Damage Arcs, Vignette & Last-Rombie Compass)
@@ -4893,6 +4971,7 @@ export class GameEngine {
     window.removeEventListener('wheel', this.boundWheel);
     this.renderer.domElement.removeEventListener('contextmenu', this.boundContextMenu);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.boundPointerLockError);
     window.removeEventListener('blur', this.boundBlur);
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     window.removeEventListener('touchstart', this.boundTouchStartFallback);
