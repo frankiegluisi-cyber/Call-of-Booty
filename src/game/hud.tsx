@@ -12,6 +12,15 @@ import {
   TOUCH_GESTURE_HOLD_FIRE_MS,
 } from './state';
 import { CONFIG, WeaponId, WEAPONS } from './config';
+import { ALL_PERK_IDS, PERK_SPECS, PerkId } from './perks';
+
+const PERK_SHORT_CODES: Record<PerkId, string> = {
+  quick_revive: 'QR',
+  speed_cola: 'SC',
+  double_tap: 'DT',
+  juggernog: 'IK',
+  stamin_up: 'SU',
+};
 
 interface HudProps {
   hud: HudSnapshot;
@@ -277,6 +286,22 @@ export const GameHud: React.FC<HudProps> = ({
   const stamPct = Math.max(0, Math.min(100, (hud.stamina / hud.maxStamina) * 100));
   const activeAmmo = hud.weaponAmmo[hud.activeWeapon];
   const activeSpec = WEAPONS[hud.activeWeapon];
+  const ownedPerkList: PerkId[] = ALL_PERK_IDS.filter((id) =>
+    hud.ownedPerks ? Boolean(hud.ownedPerks[id]) : id === 'juggernog' && hud.hasIronKraken
+  );
+  const lowAmmoState: 'empty' | 'low' | 'ok' =
+    activeAmmo.mag === 0
+      ? 'empty'
+      : hud.activeWeaponMagSize > 0 && activeAmmo.mag / hud.activeWeaponMagSize <= 0.25
+      ? 'low'
+      : 'ok';
+  const ammoColorClass =
+    lowAmmoState === 'empty'
+      ? 'text-[#e05252] animate-pulse'
+      : lowAmmoState === 'low'
+      ? 'text-[#f59e0b] animate-pulse'
+      : 'text-[#f4ead2]';
+  const reloadCancelPct = Math.round(Math.max(0.1, Math.min(0.95, hud.reloadCancelRatio)) * 100);
   const isTouch = hud.controlMode === 'touch';
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
 
@@ -540,7 +565,7 @@ export const GameHud: React.FC<HudProps> = ({
               ? 'Controller Active · LS Move (L3 Sprint) · RS Aim (R3 Melee) · RT Fire · LT ADS · LB+RB Overdrive · A Jump · B Crouch · X Reload/Use · Y Swap · View Stats · Menu Pause'
               : isTouch
               ? 'Left Stick Move (80%+ Sprint) · Tap Anywhere Shoot · Hold/Double-Tap Auto-Fire · Drag to Aim'
-              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click / Q ADS · G Frag · X Claymore · V Melee · U Overdrive · Tab Stats · Esc Pause'}
+              : 'WASD Move · Shift Sprint · Space Jump · Left-Click Shoot · Right-Click ADS · Q Quick-Swap · G Frag · X Claymore · V Melee · U Overdrive · Tab Stats · Esc Pause'}
           </div>
 
           {titleSettingsOpen && (
@@ -918,14 +943,28 @@ export const GameHud: React.FC<HudProps> = ({
                 </span>
               </span>
               <span className="text-[#3a4b5c] leading-none">|</span>
-              {hud.hasIronKraken && (
+              {ownedPerkList.length > 0 && (
                 <>
-                  <span
-                    data-testid="perk-badge-jugg"
-                    className="px-1.5 py-0.5 rounded-full bg-[#7a1622e0] border border-[#d4a442] text-[9px] font-black tracking-wider text-[#f4be42] leading-none"
-                  >
-                    IK
-                  </span>
+                  <div data-testid="perk-icons-row" className="flex items-center gap-1">
+                    {ownedPerkList.map((perkId) => {
+                      const spec = PERK_SPECS[perkId];
+                      return (
+                        <span
+                          key={perkId}
+                          data-testid={perkId === 'juggernog' ? 'perk-badge-jugg' : `perk-badge-${perkId}`}
+                          title={`${spec.name} — ${spec.effectSummary}`}
+                          style={{
+                            backgroundColor: spec.bgCss,
+                            borderColor: spec.accentCss,
+                            color: spec.accentCss,
+                          }}
+                          className="px-1.5 py-0.5 rounded-full border text-[9px] font-black tracking-wider leading-none"
+                        >
+                          {PERK_SHORT_CODES[perkId]}
+                        </span>
+                      );
+                    })}
+                  </div>
                   <span className="text-[#3a4b5c] leading-none">|</span>
                 </>
               )}
@@ -948,9 +987,17 @@ export const GameHud: React.FC<HudProps> = ({
               </button>
             </div>
           ) : (
-            <div className="fixed top-5 left-5 bg-[#09121cd9] border-l-4 border-[#3ef0a0] px-4 py-2.5 rounded-r shadow-[0_4px_16px_rgba(0,0,0,0.65)]">
-              <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#3ef0a0]">
-                High Tide
+            <div
+              className={`fixed top-5 left-5 bg-[#09121cd9] border-l-4 px-4 py-2.5 rounded-r shadow-[0_4px_16px_rgba(0,0,0,0.65)] ${
+                hud.isCursedTideWave ? 'border-[#2eff9e] shadow-[0_0_20px_rgba(46,255,158,0.28)]' : 'border-[#3ef0a0]'
+              }`}
+            >
+              <div
+                className={`text-[11px] font-bold uppercase tracking-[0.2em] ${
+                  hud.isCursedTideWave ? 'text-[#5bffb8]' : 'text-[#3ef0a0]'
+                }`}
+              >
+                {hud.isCursedTideWave ? 'Cursed Tide' : 'High Tide'}
               </div>
               <div className="flex items-baseline gap-3">
                 <span
@@ -963,12 +1010,29 @@ export const GameHud: React.FC<HudProps> = ({
                   {hud.rombiesRemaining} LEFT
                 </span>
               </div>
-              {hud.hasIronKraken && (
-                <div
-                  data-testid="perk-badge-jugg"
-                  className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#7a1622d9] border border-[#d4a442] text-[10px] font-black uppercase tracking-wider text-[#f4be42]"
-                >
-                  <span>Iron Kraken ({hud.maxHp} HP)</span>
+              {ownedPerkList.length > 0 && (
+                <div data-testid="perk-icons-row" className="mt-1.5 flex flex-wrap items-center gap-1">
+                  {ownedPerkList.map((perkId) => {
+                    const spec = PERK_SPECS[perkId];
+                    return (
+                      <div
+                        key={perkId}
+                        data-testid={perkId === 'juggernog' ? 'perk-badge-jugg' : `perk-badge-${perkId}`}
+                        title={`${spec.name} — ${spec.effectSummary}`}
+                        style={{
+                          backgroundColor: spec.bgCss,
+                          borderColor: spec.accentCss,
+                          color: spec.accentCss,
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-black uppercase tracking-wider"
+                      >
+                        <span className="opacity-85">{PERK_SHORT_CODES[perkId]}</span>
+                        <span>
+                          {perkId === 'juggernog' ? `Iron Kraken (${hud.maxHp})` : spec.shortLabel}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
               {hud.mercenaryHired && (
@@ -986,6 +1050,28 @@ export const GameHud: React.FC<HudProps> = ({
                   </span>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Pier Gate Compass Indicator (shown when Pier is locked & player can afford it) */}
+          {hud.pierGateHintVisible && (
+            <div
+              data-testid="pier-gate-compass"
+              className={`fixed ${
+                isTouch ? 'top-10' : 'top-5'
+              } left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-3 py-1 rounded bg-[#09121cd9] border border-[#f4be4299] shadow-[0_4px_14px_rgba(0,0,0,0.65)]`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-3.5 h-3.5 text-[#f4be42] shrink-0"
+                fill="currentColor"
+                style={{ transform: `rotate(${Math.round(hud.pierGateBearingDeg)}deg)` }}
+              >
+                <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+              </svg>
+              <span className="text-[10px] font-black uppercase tracking-wider text-[#f4be42] tabular-nums whitespace-nowrap">
+                PIER GATE · {hud.pierGateDistM}m ({CONFIG.PIER_GATE_COST} D)
+              </span>
             </div>
           )}
 
@@ -1120,9 +1206,15 @@ export const GameHud: React.FC<HudProps> = ({
             <div
               className={`fixed ${
                 isTouch ? 'top-12' : 'top-20'
-              } left-1/2 -translate-x-1/2 px-4 py-1 bg-[#09121cd0] border-y border-[#d4a442] text-center shadow-[0_6px_24px_rgba(0,0,0,0.8)]`}
+              } left-1/2 -translate-x-1/2 px-4 py-1 bg-[#09121cd0] border-y text-center shadow-[0_6px_24px_rgba(0,0,0,0.8)] ${
+                hud.isCursedTideWave ? 'border-[#3ef0a0]' : 'border-[#d4a442]'
+              }`}
             >
-              <div className="text-xs [@media(min-height:440px)]:text-sm md:text-2xl font-black tracking-[0.22em] text-[#d4a442]">
+              <div
+                className={`text-xs [@media(min-height:440px)]:text-sm md:text-2xl font-black tracking-[0.22em] ${
+                  hud.isCursedTideWave ? 'text-[#5bffb8]' : 'text-[#d4a442]'
+                }`}
+              >
                 {hud.waveBanner}
               </div>
             </div>
@@ -1166,12 +1258,18 @@ export const GameHud: React.FC<HudProps> = ({
                 <span className="text-[9px] font-bold uppercase tracking-wider text-[#d4a442]">
                   {activeSpec.shortName}
                 </span>
+                {hud.activeWeaponIsPaP && (
+                  <span
+                    data-testid="pap-badge"
+                    className="px-1 py-0.5 rounded bg-[#e040fb26] border border-[#e040fb] text-[8px] font-black uppercase tracking-wider text-[#f48dff] leading-none"
+                  >
+                    PaP
+                  </span>
+                )}
                 <div className="flex items-baseline gap-0.5 tabular-nums">
                   <span
                     data-testid="ammo-value"
-                    className={`text-sm font-black leading-none ${
-                      activeAmmo.mag === 0 ? 'text-[#e05252]' : 'text-[#f4ead2]'
-                    }`}
+                    className={`text-sm font-black leading-none ${ammoColorClass}`}
                   >
                     {activeAmmo.mag}
                   </span>
@@ -1244,10 +1342,17 @@ export const GameHud: React.FC<HudProps> = ({
               </div>
 
               {hud.isReloading && (
-                <div className="mt-0.5 h-[2px] w-full bg-[#18222e] rounded-full overflow-hidden">
+                <div className="relative mt-0.5 h-[3px] w-full bg-[#18222e] rounded-full overflow-hidden">
                   <div
                     className="h-full bg-[#3ef0a0]"
                     style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
+                  />
+                  <span
+                    data-testid="reload-cancel-tick"
+                    className={`absolute top-0 bottom-0 w-[2px] ${
+                      hud.reloadProgress >= hud.reloadCancelRatio ? 'bg-[#f4be42]' : 'bg-[#f4ead2cc]'
+                    }`}
+                    style={{ left: `${reloadCancelPct}%` }}
                   />
                 </div>
               )}
@@ -1362,8 +1467,22 @@ export const GameHud: React.FC<HudProps> = ({
                   </div>
                 )}
 
-                <div className="text-xs font-bold uppercase tracking-widest text-[#d4a442]">
-                  {activeSpec.name}
+                <div className="flex items-center justify-end gap-1.5">
+                  {hud.activeWeaponIsPaP && (
+                    <span
+                      data-testid="pap-badge"
+                      className="px-1.5 py-0.5 rounded bg-[#e040fb26] border border-[#e040fb] text-[9px] font-black uppercase tracking-wider text-[#f48dff]"
+                    >
+                      PaP
+                    </span>
+                  )}
+                  <span
+                    className={`text-xs font-bold uppercase tracking-widest ${
+                      hud.activeWeaponIsPaP ? 'text-[#f48dff]' : 'text-[#d4a442]'
+                    }`}
+                  >
+                    {hud.activeWeaponName}
+                  </span>
                 </div>
                 <div className="text-[10px] text-[#9fb1c4] mb-1">{activeSpec.role}</div>
 
@@ -1394,9 +1513,7 @@ export const GameHud: React.FC<HudProps> = ({
                   <div className="flex items-baseline justify-end gap-1.5">
                     <span
                       data-testid="ammo-value"
-                      className={`text-3xl font-black tabular-nums ${
-                        activeAmmo.mag === 0 ? 'text-[#e05252]' : 'text-[#f4ead2]'
-                      }`}
+                      className={`text-3xl font-black tabular-nums ${ammoColorClass}`}
                     >
                       {activeAmmo.mag}
                     </span>
@@ -1407,10 +1524,18 @@ export const GameHud: React.FC<HudProps> = ({
                 </div>
 
                 {hud.isReloading && (
-                  <div className="mt-1.5 h-1.5 w-full bg-[#18222e] rounded-sm overflow-hidden">
+                  <div className="relative mt-1.5 h-1.5 w-full bg-[#18222e] rounded-sm overflow-hidden">
                     <div
                       className="h-full bg-[#3ef0a0]"
                       style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
+                    />
+                    <span
+                      data-testid="reload-cancel-tick"
+                      title="Reload-cancel ready"
+                      className={`absolute top-0 bottom-0 w-[2px] ${
+                        hud.reloadProgress >= hud.reloadCancelRatio ? 'bg-[#f4be42]' : 'bg-[#f4ead2cc]'
+                      }`}
+                      style={{ left: `${reloadCancelPct}%` }}
                     />
                   </div>
                 )}

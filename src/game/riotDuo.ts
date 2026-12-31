@@ -314,26 +314,6 @@ export function stepRiotViewTransparency(
   return npc.isFaded;
 }
 
-export function stepRiotProximityFade(
-  npc: Pick<RiotDuoNpcState, 'isFaded' | 'opacity'>,
-  distToPlayer: number,
-  dt: number
-): boolean {
-  if (!npc.isFaded && distToPlayer < RIOT_DUO_CONFIG.fadeEnterDistM) {
-    npc.isFaded = true;
-  } else if (npc.isFaded && distToPlayer > RIOT_DUO_CONFIG.fadeExitDistM) {
-    npc.isFaded = false;
-  }
-
-  const targetOpacity = npc.isFaded ? RIOT_DUO_CONFIG.fadeOpacity : 1.0;
-  const alpha = 1 - Math.exp(-14 * Math.max(0, dt));
-  npc.opacity += (targetOpacity - npc.opacity) * alpha;
-  if (Math.abs(npc.opacity - targetOpacity) < 0.005) {
-    npc.opacity = targetOpacity;
-  }
-  return npc.isFaded;
-}
-
 export function isRiotNpcPassThrough(distToPlayer: number): boolean {
   return distToPlayer < RIOT_DUO_CONFIG.fadeEnterDistM;
 }

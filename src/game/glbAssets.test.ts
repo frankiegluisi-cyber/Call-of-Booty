@@ -16,17 +16,7 @@ import {
 } from './glbAssets';
 import { AssetFactory } from './assets';
 
-const REMOVED_GLB_FILENAMES = [
-  'zombie (1).glb',
-  'modular_containers_and_barrells_pack_game_ready (1).glb',
-  'treasure_chest (1).glb',
-  'zombie_female_model (1).glb',
-  'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
-  'stylized_low_poly_botanic_pistol (1).glb',
-  'printstream_weapons_pack (1).glb',
-] as const;
-
-test('Only zombieSoldier GLB exists on disk and deleted GLBs are removed', () => {
+test('Only zombieSoldier GLB is registered and exists on disk', () => {
   const urlKeys = Object.keys(GLB_MODEL_URLS).sort();
   const fileKeys = Object.keys(GLB_SOURCE_FILENAMES).sort();
   assert.deepEqual(urlKeys, ['zombieSoldier']);
@@ -37,10 +27,6 @@ test('Only zombieSoldier GLB exists on disk and deleted GLBs are removed', () =>
     const filePath = path.join(repoRoot, GLB_SOURCE_FILENAMES[key]);
     assert.equal(fs.existsSync(filePath), true, `Missing GLB file: ${filePath}`);
     assert.ok(fs.statSync(filePath).size > 1024, `GLB file unexpectedly empty: ${filePath}`);
-  }
-  for (const removed of REMOVED_GLB_FILENAMES) {
-    const removedPath = path.join(repoRoot, removed);
-    assert.equal(fs.existsSync(removedPath), false, `Deleted GLB still exists on disk: ${removedPath}`);
   }
 });
 

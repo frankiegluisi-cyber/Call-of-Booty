@@ -243,7 +243,7 @@ export function rayVerticalCapsuleIntersect(
  * Zero-allocation analytical ray vs. axis-aligned bounding box (slab method).
  * Returns entry distance t in [0, maxDist], or -1 on miss.
  */
-export function rayAabbIntersect(
+function rayAabbIntersect(
   ox: number, oy: number, oz: number,
   dx: number, dy: number, dz: number,
   minX: number, minY: number, minZ: number,

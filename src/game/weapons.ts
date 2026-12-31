@@ -2,12 +2,15 @@ export type WeaponId =
   | 'flintlock'
   | 'smg'
   | 'rifle'
+  | 'cutlass_carbine'
   | 'shotgun'
+  | 'trench_auto'
   | 'lmg'
   | 'sniper'
   | 'raygun'
   | 'lavalauncher'
-  | 'chaingun';
+  | 'chaingun'
+  | 'harpoon_rail';
 
 export type FireMode = 'semi' | 'burst' | 'auto' | 'pump' | 'bolt';
 export type ProjectileType = 'hitscan' | 'ballistic';
@@ -149,23 +152,29 @@ export const ALL_WEAPONS: readonly WeaponId[] = [
   'flintlock',
   'smg',
   'rifle',
+  'cutlass_carbine',
   'shotgun',
+  'trench_auto',
   'lmg',
   'sniper',
   'raygun',
   'lavalauncher',
   'chaingun',
+  'harpoon_rail',
 ];
 
 export const MYSTERY_BOX_POOL: readonly WeaponId[] = [
   'smg',
   'rifle',
+  'cutlass_carbine',
   'shotgun',
+  'trench_auto',
   'lmg',
   'sniper',
   'raygun',
   'lavalauncher',
   'chaingun',
+  'harpoon_rail',
 ];
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
@@ -191,7 +200,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     maxReserve: -1, // infinite starter reserve
     reloadTimeS: 1.15,
     reloadEmptyTimeS: 1.38,
-    reloadCancelRatio: 0.64,
+    reloadCancelRatio: 0.56,
     pelletCount: 1,
     hipSpreadDeg: 1.45,
     adsSpreadDeg: 0.14,
@@ -209,7 +218,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     adsTimeS: 0.16,
     adsSensitivityScale: 0.54,
     sprintToFireS: 0.11,
-    swapInTimeS: 0.22,
+    swapInTimeS: 0.16,
     swapOutTimeS: 0.18,
     projectileType: 'hitscan',
     tracerColor: 0xffd175,
@@ -333,6 +342,61 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     knockback: 1.0,
   }),
 
+  cutlass_carbine: createWeaponSpec({
+    id: 'cutlass_carbine',
+    name: 'Boarding Burst Carbine',
+    shortName: 'CARBINE',
+    role: '3-Round Burst Carbine · Precision Holo Rail',
+    weaponClass: 'rifle',
+    fireMode: 'burst',
+    damage: 34,
+    headshotMult: 2.4,
+    limbMult: 0.75,
+    penetrationCount: 1,
+    penetrationFalloff: [1.0],
+    falloffStartM: 24,
+    falloffEndM: 52,
+    minDamageMult: 0.62,
+    range: 105,
+    rpm: 680,
+    burstCount: 3,
+    magSize: 33,
+    maxReserve: 231,
+    reloadTimeS: 1.5,
+    reloadEmptyTimeS: 1.85,
+    reloadCancelRatio: 0.65,
+    pelletCount: 1,
+    hipSpreadDeg: 1.85,
+    adsSpreadDeg: 0.16,
+    moveSpreadMult: 1.35,
+    jumpSpreadMult: 2.2,
+    bloomPerShotDeg: 0.42,
+    maxBloomDeg: 4.2,
+    bloomDecayDegPerSec: 11.5,
+    recoilPitchDeg: 1.18,
+    recoilYawRangeDeg: 0.44,
+    recoilKickZ: 0.036,
+    recoilRollDeg: 0.52,
+    recoilRecoveryRate: 14.2,
+    adsFov: 49,
+    adsTimeS: 0.19,
+    adsSensitivityScale: 0.48,
+    sprintToFireS: 0.16,
+    swapInTimeS: 0.27,
+    swapOutTimeS: 0.22,
+    projectileType: 'hitscan',
+    tracerColor: 0x9ef0ff,
+    attachmentSlots: {
+      optic: 'holo',
+      barrel: 'muzzle_brake',
+      mag: 'extended',
+      stock: 'skeleton',
+      foregrip: true,
+    },
+    fovPunch: 0.48,
+    knockback: 0.95,
+  }),
+
   shotgun: createWeaponSpec({
     id: 'shotgun',
     name: 'Blunderbuss Shotgun',
@@ -385,6 +449,61 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     },
     knockback: 5.2,
     fovPunch: 3.4,
+  }),
+
+  trench_auto: createWeaponSpec({
+    id: 'trench_auto',
+    name: 'Bilge Auto-Shotgun',
+    shortName: 'AUTOSG',
+    role: 'Full-Auto 6-Pellet Drum Shotgun · Corridor Sweeper',
+    weaponClass: 'shotgun',
+    fireMode: 'auto',
+    damage: 19,
+    headshotMult: 1.75,
+    limbMult: 0.78,
+    penetrationCount: 0,
+    penetrationFalloff: [1.0],
+    falloffStartM: 5.5,
+    falloffEndM: 12.5,
+    minDamageMult: 0.22,
+    range: 28,
+    rpm: 220,
+    burstCount: 1,
+    magSize: 10,
+    maxReserve: 70,
+    reloadTimeS: 2.1,
+    reloadEmptyTimeS: 2.52,
+    reloadCancelRatio: 0.68,
+    pelletCount: 6,
+    hipSpreadDeg: 4.9,
+    adsSpreadDeg: 3.1,
+    moveSpreadMult: 1.22,
+    jumpSpreadMult: 1.7,
+    bloomPerShotDeg: 1.25,
+    maxBloomDeg: 5.4,
+    bloomDecayDegPerSec: 9.2,
+    recoilPitchDeg: 3.3,
+    recoilYawRangeDeg: 1.2,
+    recoilKickZ: 0.082,
+    recoilRollDeg: 1.6,
+    recoilRecoveryRate: 11.4,
+    adsFov: 56,
+    adsTimeS: 0.21,
+    adsSensitivityScale: 0.55,
+    sprintToFireS: 0.18,
+    swapInTimeS: 0.29,
+    swapOutTimeS: 0.24,
+    projectileType: 'hitscan',
+    tracerColor: 0xffaa55,
+    attachmentSlots: {
+      optic: 'iron',
+      barrel: 'standard',
+      mag: 'drum',
+      stock: 'heavy_polymer',
+      foregrip: true,
+    },
+    knockback: 3.8,
+    fovPunch: 2.2,
   }),
 
   lmg: createWeaponSpec({
@@ -479,13 +598,13 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     recoilRollDeg: 2.6,
     recoilRecoveryRate: 9.2,
     adsFov: 24,
-    adsTimeS: 0.28,
+    adsTimeS: 0.23,
     adsSensitivityScale: 0.28,
     sprintToFireS: 0.28,
     swapInTimeS: 0.38,
     swapOutTimeS: 0.3,
     hasScopeOverlay: true,
-    boltCycleTimeS: 0.88,
+    boltCycleTimeS: 0.78,
     projectileType: 'ballistic',
     projectileSpeed: 240,
     projectileDrop: 2.4,
@@ -670,18 +789,77 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     fovPunch: 0.32,
     knockback: 0.85,
   }),
+
+  harpoon_rail: createWeaponSpec({
+    id: 'harpoon_rail',
+    name: 'Abyssal Harpoon Gun',
+    shortName: 'HARPOON',
+    role: 'Ballistic Rail Harpoon · 4-Target Collateral Pierce',
+    weaponClass: 'wonder',
+    fireMode: 'semi',
+    damage: 185,
+    headshotMult: 2.8,
+    limbMult: 0.85,
+    penetrationCount: 4,
+    penetrationFalloff: [1.0, 0.9, 0.8, 0.65],
+    falloffStartM: 42,
+    falloffEndM: 95,
+    minDamageMult: 0.78,
+    range: 130,
+    rpm: 72,
+    burstCount: 1,
+    magSize: 4,
+    maxReserve: 28,
+    reloadTimeS: 1.9,
+    reloadEmptyTimeS: 2.28,
+    reloadCancelRatio: 0.68,
+    pelletCount: 1,
+    hipSpreadDeg: 2.6,
+    adsSpreadDeg: 0.08,
+    moveSpreadMult: 1.45,
+    jumpSpreadMult: 2.3,
+    bloomPerShotDeg: 1.6,
+    maxBloomDeg: 5.0,
+    bloomDecayDegPerSec: 8.5,
+    recoilPitchDeg: 4.1,
+    recoilYawRangeDeg: 0.85,
+    recoilKickZ: 0.11,
+    recoilRollDeg: 1.65,
+    recoilRecoveryRate: 10.2,
+    adsFov: 40,
+    adsTimeS: 0.22,
+    adsSensitivityScale: 0.42,
+    sprintToFireS: 0.22,
+    swapInTimeS: 0.33,
+    swapOutTimeS: 0.27,
+    projectileType: 'ballistic',
+    projectileSpeed: 135,
+    projectileDrop: 1.2,
+    tracerColor: 0x38f9d7,
+    attachmentSlots: {
+      optic: 'acog',
+      barrel: 'heavy_fluted',
+      mag: 'energy_cell',
+      stock: 'marksman',
+    },
+    knockback: 6.5,
+    fovPunch: 2.8,
+  }),
 };
 
-const PAP_NAMES: Record<WeaponId, string> = {
+export const PAP_NAMES: Record<WeaponId, string> = {
   flintlock: 'Blackbeard’s Revenge',
   smg: 'Tempest Shredder X',
   rifle: 'Krakenbane Carbine',
+  cutlass_carbine: "Kraken's Triple Fang",
   shotgun: 'Davy’s Broadside',
+  trench_auto: 'Maelstrom Sweeper',
   lmg: 'Leviathan Rainmaker',
   sniper: 'Abyssal Rail-Kraken',
   raygun: 'Porter’s X2 Aether Ray',
   lavalauncher: 'Vesuvius Cataclysm',
   chaingun: 'Galleon Sweeper MK-II',
+  harpoon_rail: 'Leviathan Skewer',
 };
 
 /**
@@ -718,6 +896,29 @@ export function getPackAPunchedSpec(baseSpec: WeaponSpec): WeaponSpec {
     tracerColor: 0xe040fb,
     isPackAPunched: true,
   });
+}
+
+/**
+ * Precomputed zero-GC lookup table of Pack-a-Punched WeaponSpecs.
+ * Base specs in WEAPONS are never mutated.
+ */
+export const PAP_WEAPONS: Record<WeaponId, WeaponSpec> = {
+  flintlock: getPackAPunchedSpec(WEAPONS.flintlock),
+  smg: getPackAPunchedSpec(WEAPONS.smg),
+  rifle: getPackAPunchedSpec(WEAPONS.rifle),
+  cutlass_carbine: getPackAPunchedSpec(WEAPONS.cutlass_carbine),
+  shotgun: getPackAPunchedSpec(WEAPONS.shotgun),
+  trench_auto: getPackAPunchedSpec(WEAPONS.trench_auto),
+  lmg: getPackAPunchedSpec(WEAPONS.lmg),
+  sniper: getPackAPunchedSpec(WEAPONS.sniper),
+  raygun: getPackAPunchedSpec(WEAPONS.raygun),
+  lavalauncher: getPackAPunchedSpec(WEAPONS.lavalauncher),
+  chaingun: getPackAPunchedSpec(WEAPONS.chaingun),
+  harpoon_rail: getPackAPunchedSpec(WEAPONS.harpoon_rail),
+};
+
+export function getEffectiveWeaponSpec(id: WeaponId, isPackAPunched?: boolean): WeaponSpec {
+  return isPackAPunched ? PAP_WEAPONS[id] : WEAPONS[id];
 }
 
 /**

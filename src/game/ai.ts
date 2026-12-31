@@ -302,7 +302,7 @@ export interface AiStepCallbacks {
   onAiTick?: (aiDt: number) => void;
 }
 
-export function beginRombieWindowVault(r: RombieEntity, win: ArmoryWindowState): void {
+function beginRombieWindowVault(r: RombieEntity, win: ArmoryWindowState): void {
   r.isVaultingWindow = true;
   r.vaultTimer = 0;
   r.vaultDuration = CONFIG.WINDOW_VAULT_DURATION_S;

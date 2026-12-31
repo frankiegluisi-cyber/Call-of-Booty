@@ -7,9 +7,11 @@ import {
   calculateDamageFalloff,
   calculateWeaponSpreadDeg,
   createHoldBreathState,
+  getEffectiveWeaponSpec,
   getPackAPunchedSpec,
   HOLD_BREATH_COOLDOWN_S,
   HOLD_BREATH_MAX_S,
+  PAP_WEAPONS,
   stepHoldBreath,
   WEAPONS,
 } from './weapons';
@@ -45,8 +47,8 @@ function makeTarget(id: number, x: number, z: number, scale = 1): HitboxTarget {
   };
 }
 
-test('Unified WeaponSpec table covers all 9 weapons and getPackAPunchedSpec scales cleanly without mutating base', () => {
-  assert.equal(ALL_WEAPONS.length, 9);
+test('Unified WeaponSpec table covers all 12 weapons and zero-GC PaP specs scale cleanly without mutating base', () => {
+  assert.equal(ALL_WEAPONS.length, 12);
   for (const id of ALL_WEAPONS) {
     const spec = WEAPONS[id];
     assert.ok(spec, `missing spec for ${id}`);
@@ -64,7 +66,20 @@ test('Unified WeaponSpec table covers all 9 weapons and getPackAPunchedSpec scal
     assert.ok(pap.magSize > spec.magSize, `PaP magSize should exceed base for ${id}`);
     assert.ok(pap.reloadTimeS < spec.reloadTimeS, `PaP reload should be faster for ${id}`);
     assert.equal(spec.isPackAPunched, undefined, 'base spec must remain unmutated');
+
+    assert.equal(getEffectiveWeaponSpec(id, false), WEAPONS[id]);
+    assert.equal(getEffectiveWeaponSpec(id, true), PAP_WEAPONS[id]);
+    assert.equal(PAP_WEAPONS[id].isPackAPunched, true);
   }
+
+  // Verify the 3 new weapons match spec roles
+  assert.equal(WEAPONS.cutlass_carbine.fireMode, 'burst');
+  assert.equal(WEAPONS.cutlass_carbine.burstCount, 3);
+  assert.equal(WEAPONS.trench_auto.fireMode, 'auto');
+  assert.equal(WEAPONS.trench_auto.pelletCount, 6);
+  assert.equal(WEAPONS.harpoon_rail.projectileType, 'ballistic');
+  assert.equal(WEAPONS.harpoon_rail.penetrationCount, 4);
+  assert.ok(WEAPONS.sniper.headshotMult >= 3.2);
 });
 
 test('Distance damage falloff interpolates smoothly and clamps at minDamageMult', () => {
@@ -147,9 +162,9 @@ test('Sniper 3-target collateral penetration hits targets in order with 100% -> 
   const dmg0 = calculateBallisticDamage(sniper, 'body', results[0].distance, 0);
   const dmg1 = calculateBallisticDamage(sniper, 'body', results[1].distance, 1);
   const dmg2 = calculateBallisticDamage(sniper, 'body', results[2].distance, 2);
-  assert.equal(dmg0, 135);
-  assert.equal(dmg1, Math.round(135 * 0.8));
-  assert.equal(dmg2, Math.round(135 * 0.6));
+  assert.equal(dmg0, sniper.damage);
+  assert.equal(dmg1, Math.round(sniper.damage * 0.8));
+  assert.equal(dmg2, Math.round(sniper.damage * 0.6));
 });
 
 test('Shotgun 8-pellet spread cone samples center + evenly spaced outer ring without allocations', () => {
@@ -298,7 +313,7 @@ test('Standardized GLB WeaponAttachPoints exist for all 9 weapons with muzzle, e
   }
 });
 
-test('All 9 procedural weapon viewmodels clear camera.near in ADS with zero rear clipping', () => {
+test('All 12 procedural weapon viewmodels clear camera.near in ADS with zero rear clipping', () => {
   const prevDoc = (globalThis as { document?: unknown }).document;
   (globalThis as { document?: unknown }).document = {
     createElement: () => ({

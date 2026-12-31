@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { CONFIG, RombieArchetype, WeaponId } from './config';
+import { RombieArchetype, WeaponId } from './config';
 import type { ArenaBuildResult, AssetFactory, WeaponAttachPoints, WeaponViewmodelRig } from './assets';
 import type { ObjectPools } from './pools';
 
@@ -91,8 +91,7 @@ export function convertMaterialForPolicy(
 
 /**
  * Minimal GLTFLoader plugin enabling `KHR_materials_pbrSpecularGlossiness`
- * (required by `zombie (1).glb`) so diffuse textures load cleanly before conversion
- * to `MeshLambertMaterial`.
+ * so diffuse textures load cleanly before conversion to `MeshLambertMaterial`.
  */
 export function createSpecGlossPlugin(parser: {
   json: { materials?: Array<Record<string, unknown>> };
@@ -695,9 +694,3 @@ export class GlbAssetManager {
     }
   }
 }
-
-/** Shared helper for verifying CONFIG coordinates stay untouched by GLB placement. */
-export const _GLB_ARENA_SAFE_BOUNDS = {
-  courtyard: CONFIG.COURTYARD_BOUNDS,
-  pier: CONFIG.PIER_BOUNDS,
-} as const;

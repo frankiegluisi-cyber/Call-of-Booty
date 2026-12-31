@@ -55,6 +55,10 @@ export interface WeaponViewmodelRig {
   magMesh?: THREE.Object3D;
   magBaseY?: number;
   rotaryGroup?: THREE.Object3D;
+  papEmissiveMats?: THREE.MeshPhongMaterial[];
+  papBaseEmissives?: number[];
+  muzzleFlashMat?: THREE.MeshBasicMaterial;
+  baseFlashColor?: number;
 }
 
 export type WeaponModelFactoryFn = (
@@ -126,6 +130,16 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [0.22, -0.22, -0.38],
     [0.0, -0.104, -0.32]
   ),
+  cutlass_carbine: makeAttachPoints(
+    [0, 0.036, -0.6],
+    [0.034, 0.046, -0.02],
+    [0, 0.102, -0.04],
+    [0, -0.04, -0.24],
+    [-0.022, -0.045, -0.24],
+    [0.015, -0.062, 0.06],
+    [0.21, -0.21, -0.37],
+    [0.0, -0.102, -0.33]
+  ),
   shotgun: makeAttachPoints(
     [0, 0.044, -0.63],
     [0.038, 0.042, -0.02],
@@ -135,6 +149,16 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [0.015, -0.055, 0.08],
     [0.22, -0.22, -0.37],
     [0.0, -0.086, -0.35]
+  ),
+  trench_auto: makeAttachPoints(
+    [0, 0.04, -0.58],
+    [0.04, 0.046, -0.02],
+    [0, 0.092, -0.05],
+    [0, -0.042, -0.24],
+    [-0.025, -0.048, -0.24],
+    [0.015, -0.06, 0.065],
+    [0.22, -0.22, -0.38],
+    [0.0, -0.092, -0.34]
   ),
   lmg: makeAttachPoints(
     [0, 0.038, -0.7],
@@ -186,6 +210,16 @@ export const DEFAULT_WEAPON_ATTACH_POINTS: Record<WeaponId, WeaponAttachPoints> 
     [0.24, -0.25, -0.4],
     [0.06, -0.145, -0.32]
   ),
+  harpoon_rail: makeAttachPoints(
+    [0, 0.042, -0.74],
+    [0.038, 0.048, -0.03],
+    [0, 0.106, -0.05],
+    [0, -0.028, -0.28],
+    [-0.026, -0.032, -0.28],
+    [0.016, -0.06, 0.07],
+    [0.23, -0.22, -0.38],
+    [0.0, -0.106, -0.34]
+  ),
 };
 
 export interface MysteryBoxVisual {
@@ -207,6 +241,8 @@ export interface ArenaBuildResult {
   group: THREE.Group;
   debrisGateGroup: THREE.Group;
   pierCoverGroup: THREE.Group;
+  papKioskGroup: THREE.Group;
+  papBeacon: THREE.Mesh;
   wallBuyIndicator: THREE.Mesh;
   perkBeacon: THREE.Mesh | null;
   perkBeacons: THREE.Mesh[];
@@ -905,6 +941,10 @@ export class AssetFactory {
         slideBaseZ: -0.055,
         magMesh: mag,
         magBaseY: -0.072,
+        papEmissiveMats: [steelMat, brassMat],
+        papBaseEmissives: [0x10141a, 0x261a04],
+        muzzleFlashMat: flashMat,
+        baseFlashColor: 0xffd570,
       };
     }
 
@@ -1004,6 +1044,10 @@ export class AssetFactory {
         slideBaseZ: -0.04,
         magMesh: drumMag,
         magBaseY: -0.082,
+        papEmissiveMats: [brassMat, steelMat],
+        papBaseEmissives: [0x261a04, 0x10141a],
+        muzzleFlashMat: flashMat,
+        baseFlashColor: 0x86ffd0,
       };
     }
 
@@ -1106,6 +1150,10 @@ export class AssetFactory {
         slideBaseZ: -0.04,
         magMesh: mag,
         magBaseY: -0.088,
+        papEmissiveMats: [steelMat, brassMat],
+        papBaseEmissives: [0x10141a, 0x261a04],
+        muzzleFlashMat: flashMat,
+        baseFlashColor: 0xffd570,
       };
     }
 
@@ -1182,6 +1230,10 @@ export class AssetFactory {
         anchors,
         pumpOrHandle: pump,
         pumpBaseZ: -0.275,
+        papEmissiveMats: [brassMat, steelMat],
+        papBaseEmissives: [0x261a04, 0x10141a],
+        muzzleFlashMat: sgFlashMat,
+        baseFlashColor: 0xff9b42,
       };
     }
 
@@ -1302,6 +1354,10 @@ export class AssetFactory {
         slideBaseZ: -0.05,
         magMesh: ammoBox,
         magBaseY: -0.074,
+        papEmissiveMats: [steelMat, brassMat],
+        papBaseEmissives: [0x10141a, 0x261a04],
+        muzzleFlashMat: flashMat,
+        baseFlashColor: 0xffd570,
       };
     }
 
@@ -1395,6 +1451,10 @@ export class AssetFactory {
         anchors,
         slideOrBolt: boltGroup,
         slideBaseZ: 0,
+        papEmissiveMats: [steelMat, brassMat],
+        papBaseEmissives: [0x10141a, 0x261a04],
+        muzzleFlashMat: sniperFlashMat,
+        baseFlashColor: 0x8ef9ff,
       };
     }
 
@@ -1477,6 +1537,10 @@ export class AssetFactory {
         anchors,
         slideOrBolt: plasmaCore,
         slideBaseZ: -0.03,
+        papEmissiveMats: [rayBodyMat, brassMat],
+        papBaseEmissives: [0x1a0604, 0x261a04],
+        muzzleFlashMat: rayFlashMat,
+        baseFlashColor: 0x3ef0a0,
       };
     }
 
@@ -1540,7 +1604,281 @@ export class AssetFactory {
       muzzleFlash.visible = false;
       root.add(muzzleFlash);
 
-      return { root, muzzleFlash, attachPoints, anchors };
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        papEmissiveMats: [darkMetalMat, brassMat],
+        papBaseEmissives: [0x0c1018, 0x261a04],
+        muzzleFlashMat: lavaFlashMat,
+        baseFlashColor: 0xff6a1a,
+      };
+    }
+
+    if (weaponId === 'cutlass_carbine') {
+      // Boarding Burst Carbine: sleek nautical steel receiver, skeleton stock, cyan-tinted Holo sight, flared compensator
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.088, 0.14)), darkMetalMat);
+      stock.position.set(0, -0.014, 0.085);
+      root.add(stock);
+
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.062, 0.072, 0.32)), steelMat);
+      receiver.position.set(0, 0.028, -0.07);
+      root.add(receiver);
+
+      const bolt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.024, 0.014, 0.032)), brassMat);
+      bolt.position.set(0.038, 0.044, -0.04);
+      root.add(bolt);
+
+      const shroud = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.056, 0.24)), darkMetalMat);
+      shroud.position.set(0, 0.032, -0.32);
+      root.add(shroud);
+
+      const barrel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.012, 0.015, 0.24, 8)),
+        steelMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.036, -0.49);
+      root.add(barrel);
+
+      const brake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.028, 0.026, 0.044)), brassMat);
+      brake.position.set(0, 0.036, -0.59);
+      root.add(brake);
+
+      const mag = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.034, 0.135, 0.052)), darkMetalMat);
+      mag.position.set(0, -0.068, -0.14);
+      mag.rotation.x = -0.16;
+      root.add(mag);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.044, 0.105, 0.052)), woodMat);
+      grip.position.set(0, -0.062, 0.06);
+      grip.rotation.x = 0.24;
+      root.add(grip);
+
+      const foregrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.03, 0.075, 0.032)), darkMetalMat);
+      foregrip.position.set(0, -0.038, -0.24);
+      root.add(foregrip);
+
+      // Cyan Holo optic centered at y = 0.102
+      const holoBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.046, 0.016, 0.075)), darkMetalMat);
+      holoBase.position.set(0, 0.072, -0.04);
+      root.add(holoBase);
+      const holoPostGeo = this.trackGeo(new THREE.BoxGeometry(0.006, 0.048, 0.042));
+      const holoL = new THREE.Mesh(holoPostGeo, brassMat);
+      holoL.position.set(-0.022, 0.102, -0.04);
+      root.add(holoL);
+      const holoR = new THREE.Mesh(holoPostGeo, brassMat);
+      holoR.position.set(0.022, 0.102, -0.04);
+      root.add(holoR);
+      const holoTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.006, 0.042)), brassMat);
+      holoTop.position.set(0, 0.126, -0.04);
+      root.add(holoTop);
+      const carbinePipMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x9ef0ff }));
+      const holoPip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0024, 6, 6)), carbinePipMat);
+      holoPip.position.set(0, 0.102, -0.04);
+      root.add(holoPip);
+
+      const carbineFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0x9ef0ff, transparent: true, opacity: 0.94 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.09, 0.19), carbineFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: bolt,
+        slideBaseZ: -0.04,
+        magMesh: mag,
+        magBaseY: -0.068,
+        papEmissiveMats: [steelMat, brassMat],
+        papBaseEmissives: [0x141a24, 0x261a04],
+        muzzleFlashMat: carbineFlashMat,
+        baseFlashColor: 0x9ef0ff,
+      };
+    }
+
+    if (weaponId === 'trench_auto') {
+      // Bilge Auto-Shotgun: chunky heavy polymer receiver, big drum magazine, ventilated heat-shield barrel, iron bead
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.058, 0.104, 0.135)), darkMetalMat);
+      stock.position.set(0, -0.015, 0.088);
+      root.add(stock);
+
+      const receiver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.078, 0.084, 0.31)), oliveMat);
+      receiver.position.set(0, 0.032, -0.06);
+      root.add(receiver);
+
+      const bolt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.026, 0.016, 0.034)), steelMat);
+      bolt.position.set(0.046, 0.048, -0.05);
+      root.add(bolt);
+
+      const drum = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.064, 0.064, 0.072, 12)),
+        darkMetalMat
+      );
+      drum.rotation.x = Math.PI / 2;
+      drum.position.set(0, -0.068, -0.14);
+      root.add(drum);
+
+      const drumCap = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.078, 10)),
+        brassMat
+      );
+      drumCap.rotation.x = Math.PI / 2;
+      drumCap.position.set(0, -0.068, -0.14);
+      root.add(drumCap);
+
+      const barrel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.024, 0.027, 0.36, 10)),
+        darkMetalMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.04, -0.39);
+      root.add(barrel);
+
+      const muzzleCollar = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.031, 0.028, 0.05, 10)),
+        brassMat
+      );
+      muzzleCollar.rotation.x = Math.PI / 2;
+      muzzleCollar.position.set(0, 0.04, -0.56);
+      root.add(muzzleCollar);
+
+      const foregrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.034, 0.082, 0.036)), darkMetalMat);
+      foregrip.position.set(0, -0.04, -0.25);
+      root.add(foregrip);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.048, 0.11, 0.056)), darkMetalMat);
+      grip.position.set(0, -0.062, 0.065);
+      grip.rotation.x = 0.22;
+      root.add(grip);
+
+      // Ghost ring iron sights at y = 0.092
+      const ringSight = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.015, 0.003, 6, 12)),
+        brassMat
+      );
+      ringSight.position.set(0, 0.092, -0.03);
+      root.add(ringSight);
+      const frontBead = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.005, 6, 6)), acogDotMat);
+      frontBead.position.set(0, 0.092, -0.52);
+      root.add(frontBead);
+
+      const autoSgFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xffaa55, transparent: true, opacity: 0.94 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.125, 0.24), autoSgFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: bolt,
+        slideBaseZ: -0.05,
+        magMesh: drum,
+        magBaseY: -0.068,
+        papEmissiveMats: [oliveMat, brassMat],
+        papBaseEmissives: [0x0c120b, 0x261a04],
+        muzzleFlashMat: autoSgFlashMat,
+        baseFlashColor: 0xffaa55,
+      };
+    }
+
+    if (weaponId === 'harpoon_rail') {
+      // Abyssal Harpoon Gun: twin magnetic brass rails, glowing teal harpoon spear tip, ACOG prism sight
+      const railGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38f9d7 }));
+
+      const stock = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.098, 0.14)), woodMat);
+      stock.position.set(0, -0.018, 0.088);
+      root.add(stock);
+
+      const chassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.072, 0.076, 0.34)), darkMetalMat);
+      chassis.position.set(0, 0.03, -0.08);
+      root.add(chassis);
+
+      // Twin side magnetic rails
+      const railGeo = this.trackGeo(new THREE.BoxGeometry(0.016, 0.028, 0.48));
+      const railL = new THREE.Mesh(railGeo, brassMat);
+      railL.position.set(-0.036, 0.042, -0.44);
+      root.add(railL);
+      const railR = new THREE.Mesh(railGeo, brassMat);
+      railR.position.set(0.036, 0.042, -0.44);
+      root.add(railR);
+
+      // Glowing teal harpoon spear seated between rails
+      const harpoonShaft = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.56, 8)),
+        railGlowMat
+      );
+      harpoonShaft.rotation.x = Math.PI / 2;
+      harpoonShaft.position.set(0, 0.042, -0.44);
+      root.add(harpoonShaft);
+
+      const harpoonHead = new THREE.Mesh(
+        this.trackGeo(new THREE.ConeGeometry(0.024, 0.095, 6)),
+        steelMat
+      );
+      harpoonHead.rotation.x = -Math.PI / 2;
+      harpoonHead.position.set(0, 0.042, -0.74);
+      root.add(harpoonHead);
+
+      const cell = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.088, 0.085)), railGlowMat);
+      cell.position.set(0, -0.042, -0.14);
+      root.add(cell);
+
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.046, 0.105, 0.056)), darkMetalMat);
+      grip.position.set(0, -0.06, 0.07);
+      grip.rotation.x = 0.24;
+      root.add(grip);
+
+      // ACOG Prism Sight centered at y = 0.106
+      const opticMount = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.034, 0.018, 0.09)), darkMetalMat);
+      opticMount.position.set(0, 0.078, -0.05);
+      root.add(opticMount);
+      const opticRing = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.02, 0.003, 6, 14)),
+        brassMat
+      );
+      opticRing.position.set(0, 0.106, -0.02);
+      root.add(opticRing);
+      const opticDot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0024, 6, 6)), railGlowMat);
+      opticDot.position.set(0, 0.106, -0.02);
+      root.add(opticDot);
+
+      const harpoonFlashMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0x38f9d7, transparent: true, opacity: 0.94 })
+      );
+      const muzzleFlash = new THREE.Mesh(this.createStarMuzzleFlashGeo(0.11, 0.24), harpoonFlashMat);
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.copy(attachPoints.muzzlePoint);
+      muzzleFlash.visible = false;
+      root.add(muzzleFlash);
+
+      return {
+        root,
+        muzzleFlash,
+        attachPoints,
+        anchors,
+        slideOrBolt: harpoonShaft,
+        slideBaseZ: -0.44,
+        magMesh: cell,
+        magBaseY: -0.042,
+        papEmissiveMats: [darkMetalMat, brassMat],
+        papBaseEmissives: [0x0c1018, 0x261a04],
+        muzzleFlashMat: harpoonFlashMat,
+        baseFlashColor: 0x38f9d7,
+      };
     }
 
     // Broadside Chaingun (rotary 4-barrel gatling + drum belt box + top brass handle)
@@ -1613,6 +1951,10 @@ export class AssetFactory {
       rotaryGroup,
       magMesh: drumAmmo,
       magBaseY: -0.055,
+      papEmissiveMats: [darkMetalMat, brassMat],
+      papBaseEmissives: [0x0c1018, 0x261a04],
+      muzzleFlashMat: chainFlashMat,
+      baseFlashColor: 0xffd54f,
     };
   }
 
@@ -2588,7 +2930,7 @@ export class AssetFactory {
       glbSlots.staticCrateMesh = mergedCrateMesh;
     }
 
-    // 6. SMG Wall-Buy Station Plaque inside Room A (Powder Magazine South wall, facing North -Z)
+    // 6. SMG & Burst Carbine Wall-Buy Station Plaques inside Room A
     const wallBuyMat = this.trackMat(
       new THREE.MeshBasicMaterial({ map: this.createWallBuySignTexture() })
     );
@@ -2599,6 +2941,81 @@ export class AssetFactory {
     wallBuyIndicator.position.set(CONFIG.WALL_BUY_POS.x, 1.68, ra.maxZ - 0.56);
     wallBuyIndicator.rotation.y = Math.PI;
     group.add(wallBuyIndicator);
+
+    const carbineWallPlaque = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(1.55, 0.72)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('BURST CARBINE', '1,650 DOUBLOONS', '#9ef0ff', '#0d1c26'),
+        })
+      )
+    );
+    carbineWallPlaque.position.set(CONFIG.ROOM_A_CARBINE_POS.x, 1.68, ra.minZ + 0.56);
+    group.add(carbineWallPlaque);
+
+    // 6b. Cursed Forge / Pack-a-Punch Kiosk on the Unlocked Pier (x: 41.5, z: 0.0, 0 PointLights)
+    const papKioskGroup = new THREE.Group();
+    papKioskGroup.position.set(CONFIG.PAP_POS.x, 0, CONFIG.PAP_POS.z);
+
+    const papBodyMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x261533, emissive: 0x160722, flatShading: true })
+    );
+    const papTrimMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0xd9a841, emissive: 0x261804, flatShading: true })
+    );
+    const papGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xe040fb }));
+    const papCoreMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffd54f }));
+
+    const papBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.38, 1.15, 1.75)), papBodyMat);
+    papBase.position.set(0, 0.58, 0);
+    papKioskGroup.add(papBase);
+
+    const papArch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 1.05, 1.48)), papBodyMat);
+    papArch.position.set(0.08, 1.68, 0);
+    papKioskGroup.add(papArch);
+
+    const papCrown = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.44, 0.16, 1.84)), papTrimMat);
+    papCrown.position.set(0, 2.26, 0);
+    papKioskGroup.add(papCrown);
+
+    const papSlot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.36, 1.08)), papGlowMat);
+    papSlot.position.set(-0.68, 1.12, 0);
+    papKioskGroup.add(papSlot);
+
+    const papBeacon = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.28, 0)), papCoreMat);
+    papBeacon.position.set(0, 2.68, 0);
+    papKioskGroup.add(papBeacon);
+
+    const papSign = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(1.58, 0.56)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createStationSignTexture('CURSED FORGE', 'PACK-A-PUNCH 5,000', '#e040fb', '#170a22'),
+        })
+      )
+    );
+    papSign.position.set(-0.71, 1.76, 0);
+    papSign.rotation.y = -Math.PI / 2;
+    papKioskGroup.add(papSign);
+
+    const papGlowFloor = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(5.6, 5.6)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: this.createWarmFloorGlowTexture(),
+          color: 0xe040fb,
+          transparent: true,
+          opacity: 0.44,
+          depthWrite: false,
+        })
+      )
+    );
+    papGlowFloor.rotation.x = -Math.PI / 2;
+    papGlowFloor.position.set(0, 0.046, 0);
+    papKioskGroup.add(papGlowFloor);
+
+    group.add(papKioskGroup);
+    collidableMeshes.push(papKioskGroup);
 
     // 7. Lantern Posts around Courtyard & Pier (batched poles/caps, emissive flames + soft floor glow pools, 0 PointLights)
     const postMat = this.trackMat(
@@ -2717,6 +3134,8 @@ export class AssetFactory {
       group,
       debrisGateGroup,
       pierCoverGroup,
+      papKioskGroup,
+      papBeacon,
       wallBuyIndicator,
       perkBeacon: perkBeacons[0] ?? null,
       perkBeacons,
@@ -2806,12 +3225,15 @@ export class AssetFactory {
       flintlock: 0xd4a442,
       smg: 0x6bf7c5,
       rifle: 0xf4d35e,
+      cutlass_carbine: 0x9ef0ff,
       shotgun: 0xff8f44,
+      trench_auto: 0xffaa55,
       lmg: 0xffc857,
       sniper: 0x7cf8ff,
       raygun: 0x3ef0a0,
       lavalauncher: 0xff5a1f,
       chaingun: 0xffd54f,
+      harpoon_rail: 0x38f9d7,
     };
 
     const previewMeshes = {} as Record<WeaponId, THREE.Group>;
@@ -2822,7 +3244,7 @@ export class AssetFactory {
         new THREE.MeshBasicMaterial({ color: previewColorMap[wid] })
       );
       const len =
-        wid === 'sniper'
+        wid === 'sniper' || wid === 'harpoon_rail'
           ? 1.15
           : wid === 'chaingun'
           ? 0.96

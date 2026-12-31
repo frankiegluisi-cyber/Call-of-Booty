@@ -1284,15 +1284,17 @@ export class ObjectPools {
 
       lp.emberTimer -= dt;
       if (lp.emberTimer <= 0) {
-        lp.emberTimer = 0.22;
+        const lifeRatio = Math.max(0, Math.min(1, lp.life / CONFIG.LAVA_POOL_DURATION));
+        const isFresh = lp.life > CONFIG.LAVA_POOL_DURATION - 1.5;
+        lp.emberTimer = isFresh ? 0.13 : 0.18 + (1 - lifeRatio) * 0.18;
         const ang = Math.random() * Math.PI * 2;
-        const rad = Math.random() * CONFIG.LAVA_POOL_RADIUS * 0.85;
+        const rad = Math.random() * CONFIG.LAVA_POOL_RADIUS * (0.45 + 0.45 * lifeRatio);
         this.spawnSparks(
           lp.x + Math.cos(ang) * rad,
           0.12,
           lp.z + Math.sin(ang) * rad,
-          1,
-          CONFIG.COLORS.LAVA_ORANGE
+          isFresh ? 2 : 1,
+          isFresh ? 0xffb347 : CONFIG.COLORS.LAVA_ORANGE
         );
       }
 
@@ -1493,8 +1495,13 @@ export class ObjectPools {
         p.x += dirX * maxSeg;
         p.y += dirY * maxSeg;
         p.z += dirZ * maxSeg;
-        const streakLen = p.weaponId === 'raygun' ? 0.65 : Math.min(3.8, Math.max(0.8, segLen * 0.85));
-        const width = p.weaponId === 'raygun' ? 1.85 : 0.72;
+        const streakLen =
+          p.weaponId === 'raygun'
+            ? 0.65
+            : p.weaponId === 'harpoon_rail'
+            ? 2.25
+            : Math.min(3.8, Math.max(0.8, segLen * 0.85));
+        const width = p.weaponId === 'raygun' ? 1.85 : p.weaponId === 'harpoon_rail' ? 1.35 : 0.72;
         _quat.setFromUnitVectors(_pos.set(0, 0, 1), _bDir);
         _pos.set(p.x - dirX * streakLen * 0.45, p.y - dirY * streakLen * 0.45, p.z - dirZ * streakLen * 0.45);
         _scale.set(width, width, streakLen);

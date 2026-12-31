@@ -173,6 +173,25 @@ export class AudioEngine {
       subDecay = 0.135;
       mechFreq = 1520;
       mechGainVal = 0.075;
+    } else if (weaponId === 'cutlass_carbine') {
+      // Crisp high-velocity 3-round burst carbine bark
+      oscType = 'sawtooth';
+      startFreq = 235;
+      endFreq = 54;
+      oscDur = 0.078;
+      oscGainVal = 0.22;
+      filterFreq = 2150;
+      filterQ = 1.05;
+      noiseDur = 0.082;
+      noiseGainVal = 0.22;
+      crackFreq = 3250;
+      crackDur = 0.024;
+      crackGainVal = 0.21;
+      subFreq = 98;
+      subGainVal = 0.2;
+      subDecay = 0.105;
+      mechFreq = 1880;
+      mechGainVal = 0.075;
     } else if (weaponId === 'shotgun') {
       oscType = 'triangle';
       startFreq = 138;
@@ -191,6 +210,46 @@ export class AudioEngine {
       subDecay = 0.185;
       mechFreq = 980;
       mechGainVal = 0.085;
+      dropBrass = false;
+    } else if (weaponId === 'trench_auto') {
+      // Punchy automatic drum shotgun thump
+      oscType = 'triangle';
+      startFreq = 154;
+      endFreq = 34;
+      oscDur = 0.165;
+      oscGainVal = 0.31;
+      filterFreq = 1040;
+      filterQ = 0.65;
+      noiseDur = 0.175;
+      noiseGainVal = 0.32;
+      crackFreq = 2420;
+      crackDur = 0.032;
+      crackGainVal = 0.21;
+      subFreq = 78;
+      subGainVal = 0.32;
+      subDecay = 0.15;
+      mechFreq = 1240;
+      mechGainVal = 0.09;
+      dropBrass = false;
+    } else if (weaponId === 'harpoon_rail') {
+      // Resonant pneumatic/magnetic rail harpoon discharge
+      oscType = 'sawtooth';
+      startFreq = 520;
+      endFreq = 58;
+      oscDur = 0.22;
+      oscGainVal = 0.3;
+      filterFreq = 2900;
+      filterQ = 1.45;
+      noiseDur = 0.14;
+      noiseGainVal = 0.22;
+      crackFreq = 3550;
+      crackDur = 0.035;
+      crackGainVal = 0.24;
+      subFreq = 74;
+      subGainVal = 0.34;
+      subDecay = 0.17;
+      mechFreq = 2450;
+      mechGainVal = 0.1;
       dropBrass = false;
     } else if (weaponId === 'lmg') {
       oscType = 'sawtooth';
