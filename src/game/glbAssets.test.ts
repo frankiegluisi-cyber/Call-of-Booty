@@ -8,10 +8,7 @@ import {
   GLB_MODEL_URLS,
   GLB_SOURCE_FILENAMES,
   GLB_WEAPON_ASSIGNMENTS,
-  POLYART_ZOMBIE_VARIANTS,
-  computeWeaponMuzzleTip,
   convertMaterialForPolicy,
-  filterClipForSubtree,
   findMeshByNameOrSub,
   findObjectByName,
   normalizeObjectToBox,
@@ -19,11 +16,21 @@ import {
 } from './glbAssets';
 import { AssetFactory } from './assets';
 
-test('All 3 GLB packs (polyartZombies, weaponsPack, zombieSoldier) are registered and exist on disk', () => {
+const REMOVED_GLB_FILENAMES = [
+  'zombie (1).glb',
+  'modular_containers_and_barrells_pack_game_ready (1).glb',
+  'treasure_chest (1).glb',
+  'zombie_female_model (1).glb',
+  'sci-fi_weapon_collection__lowpoly_stylized_pack (1).glb',
+  'stylized_low_poly_botanic_pistol (1).glb',
+  'printstream_weapons_pack (1).glb',
+] as const;
+
+test('Only zombieSoldier GLB exists on disk and deleted GLBs are removed', () => {
   const urlKeys = Object.keys(GLB_MODEL_URLS).sort();
   const fileKeys = Object.keys(GLB_SOURCE_FILENAMES).sort();
-  assert.deepEqual(urlKeys, ['polyartZombies', 'weaponsPack', 'zombieSoldier']);
-  assert.deepEqual(fileKeys, ['polyartZombies', 'weaponsPack', 'zombieSoldier']);
+  assert.deepEqual(urlKeys, ['zombieSoldier']);
+  assert.deepEqual(fileKeys, ['zombieSoldier']);
 
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   for (const key of fileKeys as Array<keyof typeof GLB_SOURCE_FILENAMES>) {
@@ -31,71 +38,14 @@ test('All 3 GLB packs (polyartZombies, weaponsPack, zombieSoldier) are registere
     assert.equal(fs.existsSync(filePath), true, `Missing GLB file: ${filePath}`);
     assert.ok(fs.statSync(filePath).size > 1024, `GLB file unexpectedly empty: ${filePath}`);
   }
-});
-
-test('GLB_WEAPON_ASSIGNMENTS maps 8 firearms and keeps 4 wonder weapons procedural', () => {
-  const expected: Record<string, string> = {
-    flintlock: 'ThirdPersonM1917_M1917_0',
-    smg: 'ThirdPersonMiniUzi_MiniUzi_0',
-    rifle: 'ThirdPersonM4A1_M4A1_0',
-    cutlass_carbine: 'ThirdPersonSCARL_SCARL_0',
-    shotgun: 'ThirdPersonM1014_M1014_0',
-    trench_auto: 'ThirdPersonM1873_M1873_0',
-    lmg: 'M249_M249_0',
-    sniper: 'ThirdPersonAWP_AWP_0',
-  };
-  assert.deepEqual(Object.keys(GLB_WEAPON_ASSIGNMENTS).sort(), Object.keys(expected).sort());
-  for (const [id, meshName] of Object.entries(expected)) {
-    const assign = GLB_WEAPON_ASSIGNMENTS[id as keyof typeof GLB_WEAPON_ASSIGNMENTS];
-    assert.ok(assign, `Missing assignment for ${id}`);
-    assert.equal(assign.url, GLB_MODEL_URLS.weaponsPack);
-    assert.equal(assign.meshName, meshName);
-    assert.equal(assign.rotateY, -Math.PI / 2);
+  for (const removed of REMOVED_GLB_FILENAMES) {
+    const removedPath = path.join(repoRoot, removed);
+    assert.equal(fs.existsSync(removedPath), false, `Deleted GLB still exists on disk: ${removedPath}`);
   }
-  assert.equal(GLB_WEAPON_ASSIGNMENTS.raygun, undefined);
-  assert.equal(GLB_WEAPON_ASSIGNMENTS.lavalauncher, undefined);
-  assert.equal(GLB_WEAPON_ASSIGNMENTS.chaingun, undefined);
-  assert.equal(GLB_WEAPON_ASSIGNMENTS.harpoon_rail, undefined);
 });
 
-test('POLYART_ZOMBIE_VARIANTS maps all 10 variants across deckhand, cutthroat, and quartermaster', () => {
-  assert.deepEqual(
-    POLYART_ZOMBIE_VARIANTS.deckhand.map((v) => v.meshName),
-    ['Object_9', 'Object_55', 'Object_248', 'Object_294']
-  );
-  assert.deepEqual(
-    POLYART_ZOMBIE_VARIANTS.cutthroat.map((v) => v.meshName),
-    ['Object_105', 'Object_156', 'Object_344']
-  );
-  assert.deepEqual(
-    POLYART_ZOMBIE_VARIANTS.quartermaster.map((v) => v.meshName),
-    ['Object_202', 'Object_390', 'Object_436']
-  );
-});
-
-test('filterClipForSubtree keeps only tracks targeting nodes inside subtree and computeWeaponMuzzleTip finds barrel tip', () => {
-  const rigA = new THREE.Group();
-  rigA.name = 'rig_CharRoot';
-  const boneA = new THREE.Object3D();
-  boneA.name = 'bip_Head_07';
-  rigA.add(boneA);
-
-  const trackA = new THREE.QuaternionKeyframeTrack('bip_Head_07.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0, 1]);
-  const trackB = new THREE.QuaternionKeyframeTrack('bip_Head001_046.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0, 1]);
-  const clip = new THREE.AnimationClip('Take 001', 1, [trackA, trackB]);
-  const filtered = filterClipForSubtree(clip, rigA);
-  assert.equal(filtered.tracks.length, 1);
-  assert.equal(filtered.tracks[0].name, 'bip_Head_07.quaternion');
-
-  const parent = new THREE.Group();
-  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.8));
-  barrel.position.set(0, 0.05, -0.4);
-  parent.add(barrel);
-  const tip = computeWeaponMuzzleTip(barrel);
-  assert.ok(Math.abs(tip.x) < 0.001);
-  assert.ok(Math.abs(tip.y - 0.05) < 0.001);
-  assert.ok(tip.z < -0.8 && tip.z > -0.85);
-  barrel.geometry.dispose();
+test('GLB_WEAPON_ASSIGNMENTS is empty so procedural weapon rigs remain active', () => {
+  assert.equal(Object.keys(GLB_WEAPON_ASSIGNMENTS).length, 0);
 });
 
 test('findObjectByName and findMeshByNameOrSub match Three.js sanitized node names', () => {

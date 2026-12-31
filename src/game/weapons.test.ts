@@ -6,15 +6,10 @@ import {
   calculateBallisticDamage,
   calculateDamageFalloff,
   calculateWeaponSpreadDeg,
-  computeWeaponRecoilImpulse,
   createHoldBreathState,
-  getEffectiveWeaponSpec,
   getPackAPunchedSpec,
   HOLD_BREATH_COOLDOWN_S,
   HOLD_BREATH_MAX_S,
-  PAP_WEAPONS,
-  resolveLastWeaponSwapTarget,
-  shouldAutoReloadWeapon,
   stepHoldBreath,
   WEAPONS,
 } from './weapons';
@@ -29,11 +24,7 @@ import {
   sampleSpreadDirection,
 } from './hitboxes';
 import {
-  clampLookPitch,
-  computeDesktopMouseAimDelta,
   createInitialGameState,
-  DESKTOP_MOUSE_MAX_DELTA,
-  DESKTOP_PITCH_LIMIT_RAD,
   startWeaponReload,
   stepWeaponReload,
   tryCancelWeaponReload,
@@ -54,8 +45,8 @@ function makeTarget(id: number, x: number, z: number, scale = 1): HitboxTarget {
   };
 }
 
-test('Unified WeaponSpec table covers all 12 weapons and zero-GC PaP specs scale cleanly without mutating base', () => {
-  assert.equal(ALL_WEAPONS.length, 12);
+test('Unified WeaponSpec table covers all 9 weapons and getPackAPunchedSpec scales cleanly without mutating base', () => {
+  assert.equal(ALL_WEAPONS.length, 9);
   for (const id of ALL_WEAPONS) {
     const spec = WEAPONS[id];
     assert.ok(spec, `missing spec for ${id}`);
@@ -73,20 +64,7 @@ test('Unified WeaponSpec table covers all 12 weapons and zero-GC PaP specs scale
     assert.ok(pap.magSize > spec.magSize, `PaP magSize should exceed base for ${id}`);
     assert.ok(pap.reloadTimeS < spec.reloadTimeS, `PaP reload should be faster for ${id}`);
     assert.equal(spec.isPackAPunched, undefined, 'base spec must remain unmutated');
-
-    assert.equal(getEffectiveWeaponSpec(id, false), WEAPONS[id]);
-    assert.equal(getEffectiveWeaponSpec(id, true), PAP_WEAPONS[id]);
-    assert.equal(PAP_WEAPONS[id].isPackAPunched, true);
   }
-
-  // Verify the 3 new weapons match spec roles
-  assert.equal(WEAPONS.cutlass_carbine.fireMode, 'burst');
-  assert.equal(WEAPONS.cutlass_carbine.burstCount, 3);
-  assert.equal(WEAPONS.trench_auto.fireMode, 'auto');
-  assert.equal(WEAPONS.trench_auto.pelletCount, 6);
-  assert.equal(WEAPONS.harpoon_rail.projectileType, 'ballistic');
-  assert.equal(WEAPONS.harpoon_rail.penetrationCount, 4);
-  assert.ok(WEAPONS.sniper.headshotMult >= 3.2);
 });
 
 test('Distance damage falloff interpolates smoothly and clamps at minDamageMult', () => {
@@ -169,9 +147,9 @@ test('Sniper 3-target collateral penetration hits targets in order with 100% -> 
   const dmg0 = calculateBallisticDamage(sniper, 'body', results[0].distance, 0);
   const dmg1 = calculateBallisticDamage(sniper, 'body', results[1].distance, 1);
   const dmg2 = calculateBallisticDamage(sniper, 'body', results[2].distance, 2);
-  assert.equal(dmg0, sniper.damage);
-  assert.equal(dmg1, Math.round(sniper.damage * 0.8));
-  assert.equal(dmg2, Math.round(sniper.damage * 0.6));
+  assert.equal(dmg0, 135);
+  assert.equal(dmg1, Math.round(135 * 0.8));
+  assert.equal(dmg2, Math.round(135 * 0.6));
 });
 
 test('Shotgun 8-pellet spread cone samples center + evenly spaced outer ring without allocations', () => {
@@ -320,7 +298,7 @@ test('Standardized GLB WeaponAttachPoints exist for all 9 weapons with muzzle, e
   }
 });
 
-test('All 12 procedural weapon viewmodels clear camera.near in ADS with zero rear clipping', () => {
+test('All 9 procedural weapon viewmodels clear camera.near in ADS with zero rear clipping', () => {
   const prevDoc = (globalThis as { document?: unknown }).document;
   (globalThis as { document?: unknown }).document = {
     createElement: () => ({
@@ -416,42 +394,3 @@ test('ObjectPools tapered tracers and pooled barrel smoke wisps update and reset
   mockMat.dispose();
   mockAssets.shadowDiscGeo.dispose();
 });
-
-test('shouldAutoReloadWeapon, resolveLastWeaponSwapTarget, and computeWeaponRecoilImpulse behave cleanly', () => {
-  assert.equal(shouldAutoReloadWeapon(0, 30, false), true);
-  assert.equal(shouldAutoReloadWeapon(0, -1, false), true);
-  assert.equal(shouldAutoReloadWeapon(0, 0, false), false);
-  assert.equal(shouldAutoReloadWeapon(3, 30, false), false);
-  assert.equal(shouldAutoReloadWeapon(0, 30, true), false);
-
-  assert.equal(resolveLastWeaponSwapTarget('flintlock', null, ['flintlock']), null);
-  assert.equal(resolveLastWeaponSwapTarget('rifle', 'flintlock', ['flintlock', 'rifle', 'sniper']), 'flintlock');
-  assert.equal(resolveLastWeaponSwapTarget('rifle', 'shotgun', ['flintlock', 'rifle', 'sniper']), 'sniper');
-
-  const sgHip = computeWeaponRecoilImpulse(WEAPONS.shotgun, 0, 0, 0.5, 0.1);
-  const sgAds = computeWeaponRecoilImpulse(WEAPONS.shotgun, 1, 0, 0.5, 0.1);
-  const smgHip = computeWeaponRecoilImpulse(WEAPONS.smg, 0, 0, 0.5, 0.1);
-  assert.ok(sgHip.pitchVelRad > smgHip.pitchVelRad * 3.0);
-  assert.ok(sgAds.pitchVelRad < sgHip.pitchVelRad);
-  assert.ok(sgHip.kickZ > smgHip.kickZ);
-});
-
-test('Desktop mouse aim rejects >120px spike deltas and clamps pitch to [-1.35, 1.35]', () => {
-  assert.equal(DESKTOP_MOUSE_MAX_DELTA, 120);
-  assert.equal(DESKTOP_PITCH_LIMIT_RAD, 1.35);
-  assert.equal(clampLookPitch(2.0), 1.35);
-  assert.equal(clampLookPitch(-2.0), -1.35);
-  assert.equal(clampLookPitch(0.5), 0.5);
-
-  const tracker = { lastClientX: null as number | null, lastClientY: null as number | null };
-  const out = { dx: 0, dy: 0, applied: false };
-  computeDesktopMouseAimDelta(tracker, true, 121, 0, 0, 0, undefined, undefined, out);
-  assert.equal(out.applied, false);
-  computeDesktopMouseAimDelta(tracker, true, -140, 20, 0, 0, undefined, undefined, out);
-  assert.equal(out.applied, false);
-  computeDesktopMouseAimDelta(tracker, true, 42, -18, 0, 0, undefined, undefined, out);
-  assert.equal(out.applied, true);
-  assert.equal(out.dx, 42);
-  assert.equal(out.dy, -18);
-});
-

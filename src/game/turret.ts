@@ -144,7 +144,7 @@ export function syncTurretMuzzleWorld(
  * Clear line-of-sight check preventing barricade turrets from shooting through solid walls
  * or closed Armory doors (zero allocations).
  */
-function hasTurretLineOfSight(
+export function hasTurretLineOfSight(
   ox: number,
   oy: number,
   oz: number,

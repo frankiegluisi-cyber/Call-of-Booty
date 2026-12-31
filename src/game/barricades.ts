@@ -697,43 +697,6 @@ export class BarricadeSystem {
     return false;
   }
 
-  /**
-   * Finds the closest active damaged barricade within range (zero heap allocations).
-   */
-  public findNearestDamagedBarricadeIndex(x: number, z: number, maxRange: number): number {
-    let bestIdx = -1;
-    let bestDistSq = maxRange * maxRange;
-    for (let i = 0; i < this.pool.length; i++) {
-      const b = this.pool[i];
-      if (!b.active || b.hp >= b.maxHp) continue;
-      const dx = b.x - x;
-      const dz = b.z - z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = i;
-      }
-    }
-    return bestIdx;
-  }
-
-  /**
-   * Restores a damaged sandbag barricade to full HP and hides its health bar cleanly.
-   */
-  public repairBarricade(index: number): boolean {
-    if (index < 0 || index >= this.pool.length) return false;
-    const b = this.pool[index];
-    if (!b.active || b.hp >= b.maxHp) return false;
-    b.hp = b.maxHp;
-    b.hitFlashTimer = 0;
-    b.lastHpRatio = 1;
-    b.hpBarGroup.visible = false;
-    b.hpBarFill.scale.x = 1;
-    b.hpBarFillMat.color.setHex(0x4caf50);
-    this.applyWearVisuals(b, true);
-    return true;
-  }
-
   private applyWearVisuals(b: BarricadeInstance, updateColor: boolean): void {
     if (b.hp <= 8) {
       b.topTier.visible = false;

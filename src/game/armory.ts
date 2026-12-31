@@ -457,7 +457,7 @@ export function findApproachingArmoryWindow(
   return -1;
 }
 
-function findNearestRepairableArmoryWindow(
+export function findNearestRepairableArmoryWindow(
   x: number,
   z: number,
   windows: readonly ArmoryWindowState[],
@@ -552,7 +552,7 @@ export function isInsideArmory(x: number, z: number): boolean {
   );
 }
 
-function isInsideRoomA(x: number, z: number): boolean {
+export function isInsideRoomA(x: number, z: number): boolean {
   const interior = CONFIG.ROOM_A_INTERIOR;
   return (
     x >= interior.minX &&
@@ -562,7 +562,7 @@ function isInsideRoomA(x: number, z: number): boolean {
   );
 }
 
-function isInsideRoomB(x: number, z: number): boolean {
+export function isInsideRoomB(x: number, z: number): boolean {
   const interior = CONFIG.ROOM_B_INTERIOR;
   return (
     x > CONFIG.ARMORY_INTERIOR.maxX &&

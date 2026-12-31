@@ -1,9 +1,7 @@
 export {
   ALL_WEAPONS,
   MYSTERY_BOX_POOL,
-  PAP_WEAPONS,
   WEAPONS,
-  getEffectiveWeaponSpec,
   getPackAPunchedSpec,
   type BarrelAttachment,
   type FireMode,
@@ -129,14 +127,10 @@ export const CONFIG = {
   SMG_BUY_COST: 1000,
   SMG_AMMO_COST: 500,
   RIFLE_BUY_COST: 1500,
-  CARBINE_BUY_COST: 1650,
   SHOTGUN_BUY_COST: 1250,
   SNIPER_BUY_COST: 2200,
   AMMO_BOX_COST: 250,
   PIER_GATE_COST: 750,
-  PAP_COST: 5000,
-  BARRICADE_REPAIR_COST: 25,
-  CURSED_TIDE_WAVE_INTERVAL: 5,
   PERK_JUGG_COST: PERK_SPECS.juggernog.cost,
   PERK_JUGG_MAX_HP: 160,
   MERC_COST: 1500,
@@ -144,12 +138,10 @@ export const CONFIG = {
   INTERACT_RANGE: 3.4,
   ARMORY_INTERACT_RANGE: 2.6,
 
-  // SMG & Burst Carbine Wall-Buys inside Room A, Shotgun Wall-Buy inside Room B, Pack-a-Punch on Pier
+  // SMG Wall-Buy inside Room A (Powder Magazine) & Shotgun Wall-Buy inside Room B (Harbor Morgue)
   WALL_BUY_POS: { x: -17.0, y: 1.45, z: 5.35 },
-  ROOM_A_CARBINE_POS: { x: -13.0, y: 1.45, z: -5.35 },
   ROOM_B_SHOTGUN_POS: { x: 17.0, y: 1.45, z: -5.35 },
   PIER_GATE_POS: { x: 28.5, y: 1.2, z: 0.0 },
-  PAP_POS: { x: 41.5, y: 1.15, z: 0.0 },
   PERK_JUGG_POS: PERK_SPECS.juggernog.position,
 
   // Expanded Armory Starting Hub (20m × 15m × 4.6m tall)
@@ -576,17 +568,6 @@ export const ARENA_OBSTACLES: RectObstacle[] = [
     maxZ: 1.8,
     height: 1.9,
     kind: 'crate',
-    requiresPierUnlocked: true,
-  },
-  // Cursed Forge / Pack-a-Punch kiosk on unlocked Pier
-  {
-    id: 'pap_kiosk',
-    minX: 40.75,
-    maxX: 42.25,
-    minZ: -0.95,
-    maxZ: 0.95,
-    height: 2.35,
-    kind: 'armory',
     requiresPierUnlocked: true,
   },
 ];

@@ -1,4 +1,4 @@
-import { ARENA_OBSTACLES, CONFIG, ROMBIE_SPAWN_POINTS, RombieArchetype } from './config';
+import { ARENA_OBSTACLES, CONFIG, ROMBIE_SPAWN_POINTS } from './config';
 import { GUNPLAY_TUNING } from './tuning';
 import {
   ArmoryDoorSystem,
@@ -15,18 +15,6 @@ import { CirclePushResult, resolveArenaMovement } from './state';
 const _pushOut: CirclePushResult = { x: 0, z: 0 };
 const _steerGoal: CirclePushResult = { x: 0, z: 0 };
 const _unstuckPos: CirclePushResult = { x: 0, z: 0 };
-
-export interface CrowdSeparationResult {
-  sepX: number;
-  sepZ: number;
-  shouldFlipFlank: boolean;
-}
-
-const _sepFlankOut: CrowdSeparationResult = {
-  sepX: 0,
-  sepZ: 0,
-  shouldFlipFlank: false,
-};
 
 const UNSTUCK_RING_RADII = [6.5, 8.5, 10.5, 12.5, 13.8];
 const UNSTUCK_ANGLE_STEPS = 16;
@@ -63,231 +51,6 @@ export const ROMBIE_AI_CONFIG = {
   unstuckTimeout: 5.0,
   unstuckPlayerClearanceSq: 3.5 * 3.5,
 } as const;
-
-export function getArchetypeSeparationRadius(archetype: RombieArchetype): number {
-  if (archetype === 'quartermaster') return 1.62;
-  if (archetype === 'cutthroat') return 1.22;
-  return ROMBIE_AI_CONFIG.separationRadius;
-}
-
-export interface ArchetypeAttackTiming {
-  windup: number;
-  lunge: number;
-  recover: number;
-}
-
-const _attackTimingOut: ArchetypeAttackTiming = {
-  windup: ROMBIE_AI_CONFIG.windupDuration,
-  lunge: ROMBIE_AI_CONFIG.lungeDuration,
-  recover: ROMBIE_AI_CONFIG.recoverDuration,
-};
-
-export function getArchetypeAttackTiming(
-  archetype: RombieArchetype,
-  isCursedTide = false,
-  out: ArchetypeAttackTiming = _attackTimingOut
-): ArchetypeAttackTiming {
-  const pressureScale = isCursedTide ? 0.9 : 1.0;
-  if (archetype === 'cutthroat') {
-    out.windup = 0.28 * pressureScale;
-    out.lunge = 0.2;
-    out.recover = 0.68 * pressureScale;
-  } else if (archetype === 'quartermaster') {
-    out.windup = 0.46 * pressureScale;
-    out.lunge = 0.25;
-    out.recover = 1.18 * pressureScale;
-  } else {
-    out.windup = ROMBIE_AI_CONFIG.windupDuration * pressureScale;
-    out.lunge = ROMBIE_AI_CONFIG.lungeDuration;
-    out.recover = ROMBIE_AI_CONFIG.recoverDuration * pressureScale;
-  }
-  return out;
-}
-
-function segmentIntersectsAabb2D(
-  x0: number,
-  z0: number,
-  x1: number,
-  z1: number,
-  minX: number,
-  maxX: number,
-  minZ: number,
-  maxZ: number
-): boolean {
-  let tMin = 0;
-  let tMax = 1;
-  const dx = x1 - x0;
-  const dz = z1 - z0;
-
-  if (Math.abs(dx) < 1e-8) {
-    if (x0 < minX || x0 > maxX) return false;
-  } else {
-    const invD = 1 / dx;
-    let t1 = (minX - x0) * invD;
-    let t2 = (maxX - x0) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dz) < 1e-8) {
-    if (z0 < minZ || z0 > maxZ) return false;
-  } else {
-    const invD = 1 / dz;
-    let t1 = (minZ - z0) * invD;
-    let t2 = (maxZ - z0) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
-    if (tMin > tMax) return false;
-  }
-
-  return true;
-}
-
-/**
- * Ensures zombies never windup or lunge through intact Armory/Room walls or closed doors.
- */
-export function canCommitZombieMeleeLunge(
-  rx: number,
-  rz: number,
-  tx: number,
-  tz: number,
-  doors: readonly ArmoryDoorState[],
-  pierUnlocked: boolean
-): boolean {
-  const rZone = getRoomZone(rx, rz);
-  const tZone = getRoomZone(tx, tz);
-  if (rZone !== tZone) {
-    let openDoorCrossing = false;
-    for (let i = 0; i < doors.length; i++) {
-      const d = doors[i];
-      if (!d.isOpen && !d.broken) continue;
-      if (segmentIntersectsAabb2D(rx, rz, tx, tz, d.minX - 0.35, d.maxX + 0.35, d.minZ - 0.35, d.maxZ + 0.35)) {
-        openDoorCrossing = true;
-        break;
-      }
-    }
-    if (!openDoorCrossing) return false;
-  }
-
-  for (let i = 0; i < doors.length; i++) {
-    const d = doors[i];
-    if (d.isOpen || d.broken) continue;
-    if (segmentIntersectsAabb2D(rx, rz, tx, tz, d.minX, d.maxX, d.minZ, d.maxZ)) {
-      return false;
-    }
-  }
-
-  for (let i = 0; i < ARENA_OBSTACLES.length; i++) {
-    const obs = ARENA_OBSTACLES[i];
-    if (obs.kind !== 'armory') continue;
-    if (obs.blocksUntilPierUnlocked && pierUnlocked) continue;
-    if (obs.requiresPierUnlocked && !pierUnlocked) continue;
-    if (segmentIntersectsAabb2D(rx, rz, tx, tz, obs.minX, obs.maxX, obs.minZ, obs.maxZ)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-export type CrowdSeparationCandidate = Pick<
-  RombieEntity,
-  'index' | 'active' | 'isDying' | 'archetype' | 'x' | 'z' | 'flankSign'
->;
-
-/**
- * Zero-GC archetype-aware crowd separation with forward-tangent sliding and
- * dynamic flank splitting when 2+ zombies share the same approach angle.
- */
-export function computeCrowdSeparationAndFlank(
-  selfIndex: number,
-  rombies: readonly CrowdSeparationCandidate[],
-  dirX: number,
-  dirZ: number,
-  targetX: number,
-  targetZ: number,
-  out: CrowdSeparationResult = _sepFlankOut
-): CrowdSeparationResult {
-  const self = rombies[selfIndex];
-  const selfRad = getArchetypeSeparationRadius(self.archetype);
-  const weight = ROMBIE_AI_CONFIG.separationWeight;
-
-  const toTargetX = targetX - self.x;
-  const toTargetZ = targetZ - self.z;
-  const toTargetLen = Math.hypot(toTargetX, toTargetZ);
-  const appX = toTargetLen > 1e-4 ? toTargetX / toTargetLen : dirX;
-  const appZ = toTargetLen > 1e-4 ? toTargetZ / toTargetLen : dirZ;
-
-  let sepX = 0;
-  let sepZ = 0;
-  let sameApproachCount = 0;
-  let minSameIdx = self.index;
-  const tangentX = -dirZ;
-  const tangentZ = dirX;
-
-  for (let j = 0; j < rombies.length; j++) {
-    if (j === selfIndex) continue;
-    const other = rombies[j];
-    if (!other.active || other.isDying) continue;
-
-    const dx = self.x - other.x;
-    const dz = self.z - other.z;
-    const dSq = dx * dx + dz * dz;
-    const pairSep = 0.5 * (selfRad + getArchetypeSeparationRadius(other.archetype));
-
-    if (dSq > 1e-5 && dSq < pairSep * pairSep) {
-      const d = Math.sqrt(dSq);
-      const push = ((pairSep - d) / pairSep) * weight;
-      const nx = dx / d;
-      const nz = dz / d;
-      sepX += nx * push;
-      sepZ += nz * push;
-
-      // Forward-tangent slide when another zombie is directly ahead along our heading
-      const toOtherX = -nx;
-      const toOtherZ = -nz;
-      const fwdDot = toOtherX * dirX + toOtherZ * dirZ;
-      if (fwdDot > 0.35) {
-        const sideDot = toOtherX * tangentX + toOtherZ * tangentZ;
-        const slideSign = sideDot >= 0 ? -1 : 1;
-        sepX += tangentX * slideSign * push * 0.85;
-        sepZ += tangentZ * slideSign * push * 0.85;
-      }
-    }
-
-    // Detect stacked approach angle within 3.2m sharing the same flankSign
-    if (dSq < 10.24 && other.flankSign === self.flankSign) {
-      const ox = targetX - other.x;
-      const oz = targetZ - other.z;
-      const oLen = Math.hypot(ox, oz);
-      if (oLen > 1e-4) {
-        const approachDot = (ox / oLen) * appX + (oz / oLen) * appZ;
-        if (approachDot > 0.86) {
-          sameApproachCount++;
-          if (other.index < minSameIdx) {
-            minSameIdx = other.index;
-          }
-        }
-      }
-    }
-  }
-
-  out.sepX = sepX;
-  out.sepZ = sepZ;
-  out.shouldFlipFlank = sameApproachCount >= 2 && self.index > minSameIdx;
-  return out;
-}
 
 export function isValidUnstuckSpot(
   cx: number,
@@ -539,7 +302,7 @@ export interface AiStepCallbacks {
   onAiTick?: (aiDt: number) => void;
 }
 
-function beginRombieWindowVault(r: RombieEntity, win: ArmoryWindowState): void {
+export function beginRombieWindowVault(r: RombieEntity, win: ArmoryWindowState): void {
   r.isVaultingWindow = true;
   r.vaultTimer = 0;
   r.vaultDuration = CONFIG.WINDOW_VAULT_DURATION_S;
@@ -590,8 +353,7 @@ export class RombieAI {
     barricades: BarricadeSystem,
     armory: ArmoryDoorSystem,
     callbacks: AiStepCallbacks,
-    riotNpcs?: readonly RiotDuoNpcState[],
-    isCursedTide = false
+    riotNpcs?: readonly RiotDuoNpcState[]
   ): void {
     // 1. Throttled 15 Hz decision, steering, separation, barricade & door attack, and token logic
     this.accumulator += dt;
@@ -609,8 +371,7 @@ export class RombieAI {
         barricades,
         armory,
         callbacks,
-        riotNpcs,
-        isCursedTide
+        riotNpcs
       );
     }
     if (this.accumulator > CONFIG.AI_TICK_STEP * 2) {
@@ -825,8 +586,7 @@ export class RombieAI {
     barricades: BarricadeSystem,
     armory: ArmoryDoorSystem,
     callbacks: AiStepCallbacks,
-    riotNpcs?: readonly RiotDuoNpcState[],
-    isCursedTide = false
+    riotNpcs?: readonly RiotDuoNpcState[]
   ): void {
     callbacks.onAiTick?.(aiDt);
 
@@ -915,7 +675,6 @@ export class RombieAI {
         rombieZone === 'exterior' && targetZone !== 'exterior'
           ? armory.findApproachingWindow(r.x, r.z, ROMBIE_AI_CONFIG.radius)
           : -1;
-      const archTiming = getArchetypeAttackTiming(r.archetype, isCursedTide);
 
       // --- State Machine: windup -> lunge -> recover -> chase ---
       if (r.attackState === 'windup') {
@@ -929,7 +688,7 @@ export class RombieAI {
         if (r.attackStateTimer <= 0) {
           r.attackState = 'lunge';
           r.isWindingUp = false;
-          r.attackStateTimer = archTiming.lunge;
+          r.attackStateTimer = ROMBIE_AI_CONFIG.lungeDuration;
           r.attackHitApplied = false;
           r.rig.flashMaterial.emissive.setHex(0x000000);
         }
@@ -943,14 +702,8 @@ export class RombieAI {
         r.lastCheckZ = r.z;
         r.attackStateTimer -= aiDt;
 
-        const lungeClear =
-          r.targetBarricadeIndex >= 0 ||
-          r.targetWindowIndex >= 0 ||
-          canCommitZombieMeleeLunge(r.x, r.z, targetX, targetZ, armory.doors, pierUnlocked);
-
-        // Slight forward lunge boost when swinging at player; hold steady when smashing barricade/window/riot shield or blocked
+        // Slight forward lunge boost when swinging at player; hold steady when smashing barricade/window/riot shield
         if (
-          !lungeClear ||
           r.targetBarricadeIndex >= 0 ||
           r.targetWindowIndex >= 0 ||
           activeRiotTarget
@@ -965,7 +718,7 @@ export class RombieAI {
 
         if (
           !r.attackHitApplied &&
-          r.attackStateTimer <= archTiming.lunge * 0.55
+          r.attackStateTimer <= ROMBIE_AI_CONFIG.lungeDuration * 0.55
         ) {
           r.attackHitApplied = true;
           if (r.targetBarricadeIndex >= 0) {
@@ -987,10 +740,10 @@ export class RombieAI {
               }
             }
           } else if (activeRiotTarget) {
-            if (lungeClear && distTarget <= ROMBIE_AI_CONFIG.attackHitRange + 0.35) {
+            if (distTarget <= ROMBIE_AI_CONFIG.attackHitRange + 0.35) {
               callbacks.onRiotShieldHit?.(activeRiotTarget.index, r.x, r.z);
             }
-          } else if (lungeClear && distTarget <= ROMBIE_AI_CONFIG.attackHitRange) {
+          } else if (distTarget <= ROMBIE_AI_CONFIG.attackHitRange) {
             callbacks.onPlayerHit(r.attackDamage, r.x, r.z);
           }
         }
@@ -1000,10 +753,14 @@ export class RombieAI {
           if (r.targetWindowIndex >= 0) {
             r.attackStateTimer = Math.max(
               0.15,
-              CONFIG.WINDOW_BOARD_RIP_S - (archTiming.windup + archTiming.lunge)
+              CONFIG.WINDOW_BOARD_RIP_S -
+                (ROMBIE_AI_CONFIG.windupDuration + ROMBIE_AI_CONFIG.lungeDuration)
             );
           } else {
-            r.attackStateTimer = archTiming.recover;
+            r.attackStateTimer =
+              r.archetype === 'quartermaster'
+                ? ROMBIE_AI_CONFIG.recoverDuration + 0.35
+                : ROMBIE_AI_CONFIG.recoverDuration;
           }
           r.attackCooldown = r.attackStateTimer;
           r.targetVx = 0;
@@ -1123,18 +880,11 @@ export class RombieAI {
       }
 
       // 3. Check melee trigger against Riot Shield NPC or Player (never melee across closed room walls)
-      const meleeClear = canCommitZombieMeleeLunge(
-        r.x,
-        r.z,
-        targetX,
-        targetZ,
-        armory.doors,
-        pierUnlocked
-      );
+      const doorSepBlocked = targetZone !== rombieZone;
 
       if (activeRiotTarget) {
         if (
-          meleeClear &&
+          !doorSepBlocked &&
           distTarget <= ROMBIE_AI_CONFIG.attackTriggerRange + 0.2 &&
           r.attackCooldown <= 0
         ) {
@@ -1143,7 +893,10 @@ export class RombieAI {
           r.yaw = Math.atan2(targetX - r.x, targetZ - r.z);
           r.attackState = 'windup';
           r.isWindingUp = true;
-          r.attackStateTimer = archTiming.windup;
+          r.attackStateTimer =
+            r.archetype === 'quartermaster'
+              ? ROMBIE_AI_CONFIG.windupDuration + 0.1
+              : ROMBIE_AI_CONFIG.windupDuration;
           r.rig.flashMaterial.emissive.setHex(0x7a2b00);
           r.targetVx = 0;
           r.targetVz = 0;
@@ -1151,7 +904,7 @@ export class RombieAI {
           continue;
         }
       } else if (
-        meleeClear &&
+        !doorSepBlocked &&
         distTarget <= ROMBIE_AI_CONFIG.attackTriggerRange &&
         r.attackCooldown <= 0 &&
         activePlayerAttackers < CONFIG.MAX_ATTACK_TOKENS
@@ -1160,7 +913,10 @@ export class RombieAI {
         r.targetDoorIndex = -1;
         r.attackState = 'windup';
         r.isWindingUp = true;
-        r.attackStateTimer = archTiming.windup;
+        r.attackStateTimer =
+          r.archetype === 'quartermaster'
+            ? ROMBIE_AI_CONFIG.windupDuration + 0.1
+            : ROMBIE_AI_CONFIG.windupDuration;
         r.rig.flashMaterial.emissive.setHex(0x7a2b00);
         r.targetVx = 0;
         r.targetVz = 0;
@@ -1169,7 +925,7 @@ export class RombieAI {
         continue;
       }
 
-      // 4. Steer toward target (Riot NPC or Player, routing cleanly through Pier gate, Armory/Room doorways, or nearby exterior windows)
+      // 4. Steer toward target (Riot NPC or Player, routing cleanly through Pier gate or Armory/Room doorways)
       let goalX = targetX;
       let goalZ = targetZ;
       const pierEdgeX = CONFIG.COURTYARD_BOUNDS.maxX;
@@ -1183,41 +939,18 @@ export class RombieAI {
         goalX = pierEdgeX + 0.5;
         goalZ = Math.max(-2.2, Math.min(2.2, targetZ));
       } else if (targetZone !== rombieZone) {
-        // Exterior window prioritization when within 6.2m of a window matching targetZone (or already breached)
-        let prioritizedWinIdx = -1;
-        if (rombieZone === 'exterior') {
-          let bestWinScore = 6.2 * 6.2;
-          for (let w = 0; w < armory.windows.length; w++) {
-            const win = armory.windows[w];
-            if (win.room !== targetZone && win.boardsRemaining > 0) continue;
-            const wx = win.exteriorX - r.x;
-            const wz = win.exteriorZ - r.z;
-            const wDistSq = wx * wx + wz * wz;
-            if (wDistSq < bestWinScore) {
-              bestWinScore = wDistSq;
-              prioritizedWinIdx = w;
-            }
-          }
-        }
-        if (prioritizedWinIdx >= 0) {
-          const win = armory.windows[prioritizedWinIdx];
-          const spread = r.flankSign * 0.32;
-          goalX = win.exteriorX + (win.axis === 'x' ? spread : 0);
-          goalZ = win.exteriorZ + (win.axis === 'z' ? spread : 0);
-        } else {
-          computeArmorySteerTarget(
-            r.x,
-            r.z,
-            targetX,
-            targetZ,
-            armory.doors,
-            _steerGoal,
-            armory.windows,
-            r.index
-          );
-          goalX = _steerGoal.x;
-          goalZ = _steerGoal.z;
-        }
+        computeArmorySteerTarget(
+          r.x,
+          r.z,
+          targetX,
+          targetZ,
+          armory.doors,
+          _steerGoal,
+          armory.windows,
+          r.index
+        );
+        goalX = _steerGoal.x;
+        goalZ = _steerGoal.z;
       }
 
       const toGoalX = goalX - r.x;
@@ -1227,25 +960,11 @@ export class RombieAI {
       let dirX = distGoal > 0.001 ? toGoalX / distGoal : 0;
       let dirZ = distGoal > 0.001 ? toGoalZ / distGoal : 0;
 
-      // Dynamic flank flip when blocked (>0.9s stuck)
-      if (r.stuckTimer >= 0.9 && r.unstuckCheckAccum === 0) {
-        r.flankSign = r.flankSign >= 0 ? -1 : 1;
-      }
-
-      // Archetype-specific steering policy & Cursed Tide flanking pressure
-      if (r.archetype === 'cutthroat' && distTarget > 2.6 && distTarget < 14) {
-        const weaveAmp = isCursedTide ? 0.68 : 0.55;
-        const weave = Math.sin(elapsedTime * 4.5 + r.index) * weaveAmp;
-        const baseX = dirX;
-        const baseZ = dirZ;
-        dirX = baseX - baseZ * weave;
-        dirZ = baseZ + baseX * weave;
-      } else if (r.archetype === 'quartermaster' && distTarget > 3.2 && distTarget < 14) {
-        const flankBias = isCursedTide ? 0.34 : 0.22;
-        const perpX = -dirZ;
-        const perpZ = dirX;
-        dirX += perpX * flankBias * r.flankSign;
-        dirZ += perpZ * flankBias * r.flankSign;
+      // Archetype-specific steering policy
+      if (r.archetype === 'cutthroat' && distTarget > 2.8 && distTarget < 14) {
+        const weave = Math.sin(elapsedTime * 4.5 + r.index) * 0.55;
+        dirX += -dirZ * weave;
+        dirZ += dirX * weave;
       } else if (r.archetype === 'deckhand' && distTarget > 3.5 && distTarget < 12) {
         const perpX = -dirZ;
         const perpZ = dirX;
@@ -1253,22 +972,29 @@ export class RombieAI {
         dirZ += perpZ * 0.24 * r.flankSign;
       }
 
-      // Crowd separation, forward-tangent sliding & dynamic flank splitting (15 Hz)
-      const sepRes = computeCrowdSeparationAndFlank(
-        i,
-        rombies,
-        dirX,
-        dirZ,
-        goalX,
-        goalZ,
-        _sepFlankOut
-      );
-      if (sepRes.shouldFlipFlank) {
-        r.flankSign = r.flankSign >= 0 ? -1 : 1;
+      // Crowd separation check (15 Hz)
+      let sepX = 0;
+      let sepZ = 0;
+      const minSep = r.archetype === 'quartermaster' ? 1.45 : ROMBIE_AI_CONFIG.separationRadius;
+      const minSepSq = minSep * minSep;
+
+      for (let j = 0; j < rombies.length; j++) {
+        if (i === j) continue;
+        const other = rombies[j];
+        if (!other.active || other.isDying) continue;
+        const dx = r.x - other.x;
+        const dz = r.z - other.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq > 0.0001 && dSq < minSepSq) {
+          const d = Math.sqrt(dSq);
+          const push = (minSep - d) / minSep;
+          sepX += (dx / d) * push * 1.4;
+          sepZ += (dz / d) * push * 1.4;
+        }
       }
 
-      const steerX = dirX + sepRes.sepX;
-      const steerZ = dirZ + sepRes.sepZ;
+      const steerX = dirX + sepX;
+      const steerZ = dirZ + sepZ;
       const steerLen = Math.hypot(steerX, steerZ);
       if (steerLen > 0.001) {
         r.targetVx = (steerX / steerLen) * r.speed;

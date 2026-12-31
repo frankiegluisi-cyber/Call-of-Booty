@@ -1,16 +1,13 @@
 import {
   ARENA_OBSTACLES,
   CONFIG,
-  getEffectiveWeaponSpec,
   MYSTERY_BOX_POOL,
-  PAP_WEAPONS,
   RectObstacle,
   RombieArchetype,
   WEAPONS,
   WeaponId,
 } from './config';
-import { PAP_NAMES } from './weapons';
-import { createInitialOwnedPerks, getPerkModifiers, OwnedPerksMap, tryBuyPerk } from './perks';
+import { createInitialOwnedPerks, OwnedPerksMap, tryBuyPerk } from './perks';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type ControlMode = 'desktop' | 'touch';
@@ -48,7 +45,6 @@ export interface WaveConfig {
   hpMultiplier: number;
   sprintChance: number;
   bruteChance: number;
-  isCursedTide: boolean;
 }
 
 export interface HudSnapshot {
@@ -121,15 +117,6 @@ export interface HudSnapshot {
   instaKillTimeLeft: number;
   powerUpBanner: string | null;
   streakBadge: string | null;
-  ownedPerks: OwnedPerksMap;
-  activeWeaponIsPaP: boolean;
-  activeWeaponName: string;
-  activeWeaponMagSize: number;
-  reloadCancelRatio: number;
-  isCursedTideWave: boolean;
-  pierGateHintVisible: boolean;
-  pierGateDistM: number;
-  pierGateBearingDeg: number;
 }
 
 export interface GameState {
@@ -184,10 +171,6 @@ export interface GameState {
   powerUpBannerTimer: number;
   streakBadgeText: string | null;
   streakBadgeTimer: number;
-  papWeapons: Partial<Record<WeaponId, boolean>>;
-  lastWeapon: WeaponId | null;
-  quickReviveInvulnTimer: number;
-  isCursedTideWave: boolean;
 }
 
 export function createInitialGameState(bestWave = 1, muted = false, perfVisible = false): GameState {
@@ -221,9 +204,6 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
       raygun: { mag: WEAPONS.raygun.magSize, reserve: WEAPONS.raygun.maxReserve },
       lavalauncher: { mag: WEAPONS.lavalauncher.magSize, reserve: WEAPONS.lavalauncher.maxReserve },
       chaingun: { mag: WEAPONS.chaingun.magSize, reserve: WEAPONS.chaingun.maxReserve },
-      cutlass_carbine: { mag: WEAPONS.cutlass_carbine.magSize, reserve: WEAPONS.cutlass_carbine.maxReserve },
-      trench_auto: { mag: WEAPONS.trench_auto.magSize, reserve: WEAPONS.trench_auto.maxReserve },
-      harpoon_rail: { mag: WEAPONS.harpoon_rail.magSize, reserve: WEAPONS.harpoon_rail.maxReserve },
     },
     armoryDoorsOpen: CONFIG.ARMORY_DOORS.map(() => false),
     mysteryBox: {
@@ -261,34 +241,25 @@ export function createInitialGameState(bestWave = 1, muted = false, perfVisible 
     powerUpBannerTimer: 0,
     streakBadgeText: null,
     streakBadgeTimer: 0,
-    papWeapons: {},
-    lastWeapon: null,
-    quickReviveInvulnTimer: 0,
-    isCursedTideWave: false,
   };
 }
 
 export function calculateWaveConfig(wave: number): WaveConfig {
   const safeWave = Math.max(1, Math.floor(wave));
-  const isCursedTide = safeWave % CONFIG.CURSED_TIDE_WAVE_INTERVAL === 0;
   const totalRombies = Math.min(90, 8 + safeWave * 5);
-  const baseSpawnInterval = Math.max(0.28, 1.4 - (safeWave - 1) * 0.13);
-  const spawnInterval = isCursedTide ? Math.max(0.22, baseSpawnInterval * 0.78) : baseSpawnInterval;
+  const spawnInterval = Math.max(0.28, 1.4 - (safeWave - 1) * 0.13);
 
   // Slower, classic shambling Wave 1 & Wave 2 speeds (~1.48 m/s Wave 1, +0.24 m/s per wave, capped at 3.9 m/s)
   const walkSpeed = Math.min(3.9, 1.48 + (safeWave - 1) * 0.24);
-  const baseSprinterSpeed = Math.min(5.3, 3.25 + Math.max(0, safeWave - 4) * 0.22);
-  const sprinterSpeed = isCursedTide ? Math.min(5.6, baseSprinterSpeed + 0.35) : baseSprinterSpeed;
+  const sprinterSpeed = Math.min(5.3, 3.25 + Math.max(0, safeWave - 4) * 0.22);
   const speedMultiplier = walkSpeed / 1.48;
   const hpMultiplier = 1 + (safeWave - 1) * 0.18;
 
-  // Hold sprinters until Wave 4+, surge sprinters on Cursed Tide every 5th wave
-  const baseSprintChance =
+  // Hold sprinters until Wave 4+
+  const sprintChance =
     safeWave < 4 ? 0 : Math.min(0.65, 0.16 + (safeWave - 4) * 0.08);
-  const sprintChance = isCursedTide ? Math.max(baseSprintChance, 0.68) : baseSprintChance;
-  const baseBruteChance =
+  const bruteChance =
     safeWave <= 2 ? 0 : Math.min(0.25, 0.08 + (safeWave - 3) * 0.04);
-  const bruteChance = isCursedTide ? Math.min(baseBruteChance, 0.14) : baseBruteChance;
 
   return {
     wave: safeWave,
@@ -300,7 +271,6 @@ export function calculateWaveConfig(wave: number): WaveConfig {
     hpMultiplier,
     sprintChance,
     bruteChance,
-    isCursedTide,
   };
 }
 
@@ -421,22 +391,11 @@ export function awardDoubloons(state: GameState, amount: number): number {
 
 export function applyDamageToPlayer(state: GameState, amount: number): boolean {
   if (state.phase !== 'playing' || amount <= 0) return false;
-  if (state.quickReviveInvulnTimer > 0) return false;
   state.hp = Math.max(0, state.hp - amount);
   state.hpRegenTimer = CONFIG.PLAYER_HP_REGEN_DELAY;
   state.damageFlash = 1.0;
   state.cameraTrauma = Math.min(1.0, state.cameraTrauma + 0.45);
   if (state.hp <= 0) {
-    const mods = getPerkModifiers(state);
-    if (mods.hasQuickRevive) {
-      state.ownedPerks.quick_revive = false;
-      state.hp = Math.round(state.maxHp * 0.6);
-      state.quickReviveInvulnTimer = 1.5;
-      state.damageFlash = 0.65;
-      state.powerUpBannerText = 'SECOND WIND!';
-      state.powerUpBannerTimer = 2.8;
-      return false;
-    }
     state.phase = 'gameover';
     state.bestWave = Math.max(state.bestWave, state.wave);
     return true;
@@ -445,7 +404,7 @@ export function applyDamageToPlayer(state: GameState, amount: number): boolean {
 }
 
 function seatWeaponMagazine(state: GameState): void {
-  const spec = getEffectiveWeaponSpec(state.activeWeapon, state.papWeapons[state.activeWeapon]);
+  const spec = WEAPONS[state.activeWeapon];
   const ammo = state.weaponAmmo[state.activeWeapon];
   const needed = spec.magSize - ammo.mag;
   if (needed <= 0) {
@@ -464,12 +423,11 @@ function seatWeaponMagazine(state: GameState): void {
 
 export function startWeaponReload(state: GameState): boolean {
   if (state.isReloading) return false;
-  const spec = getEffectiveWeaponSpec(state.activeWeapon, state.papWeapons[state.activeWeapon]);
+  const spec = WEAPONS[state.activeWeapon];
   const ammo = state.weaponAmmo[state.activeWeapon];
   if (ammo.mag >= spec.magSize) return false;
   if (ammo.reserve === 0) return false;
-  const baseDuration = ammo.mag === 0 ? spec.reloadEmptyTimeS : spec.reloadTimeS;
-  const duration = baseDuration * getPerkModifiers(state).reloadTimeMultiplier;
+  const duration = ammo.mag === 0 ? spec.reloadEmptyTimeS : spec.reloadTimeS;
   state.isReloading = true;
   state.reloadDuration = duration;
   state.reloadTimer = duration;
@@ -485,7 +443,7 @@ export function stepWeaponReload(
   dt: number
 ): 'none' | 'seated' | 'finished' {
   if (!state.isReloading || dt <= 0) return 'none';
-  const spec = getEffectiveWeaponSpec(state.activeWeapon, state.papWeapons[state.activeWeapon]);
+  const spec = WEAPONS[state.activeWeapon];
   const totalDur = state.reloadDuration > 0 ? state.reloadDuration : spec.reloadTimeS;
   state.reloadTimer = Math.max(0, state.reloadTimer - dt);
 
@@ -533,30 +491,27 @@ export function finishWeaponReload(state: GameState): void {
 }
 
 export function tryBuySmgOrAmmo(state: GameState): 'bought_smg' | 'bought_ammo' | 'insufficient' | 'full' {
-  const smgSpec = getEffectiveWeaponSpec('smg', state.papWeapons.smg);
   const ownsSmg = state.ownedWeapons.includes('smg');
   if (!ownsSmg) {
     if (state.doubloons < CONFIG.SMG_BUY_COST) return 'insufficient';
     state.doubloons -= CONFIG.SMG_BUY_COST;
     state.ownedWeapons.push('smg');
-    if (state.activeWeapon !== 'smg') state.lastWeapon = state.activeWeapon;
     state.activeWeapon = 'smg';
-    state.weaponAmmo.smg.mag = smgSpec.magSize;
-    state.weaponAmmo.smg.reserve = smgSpec.maxReserve;
+    state.weaponAmmo.smg.mag = WEAPONS.smg.magSize;
+    state.weaponAmmo.smg.reserve = WEAPONS.smg.maxReserve;
     state.isReloading = false;
     state.reloadTimer = 0;
     return 'bought_smg';
   }
 
   const smgAmmo = state.weaponAmmo.smg;
-  if (smgAmmo.mag >= smgSpec.magSize && smgAmmo.reserve >= smgSpec.maxReserve) {
+  if (smgAmmo.mag >= WEAPONS.smg.magSize && smgAmmo.reserve >= WEAPONS.smg.maxReserve) {
     return 'full';
   }
   if (state.doubloons < CONFIG.SMG_AMMO_COST) return 'insufficient';
   state.doubloons -= CONFIG.SMG_AMMO_COST;
-  smgAmmo.mag = smgSpec.magSize;
-  smgAmmo.reserve = smgSpec.maxReserve;
-  if (state.activeWeapon !== 'smg') state.lastWeapon = state.activeWeapon;
+  smgAmmo.mag = WEAPONS.smg.magSize;
+  smgAmmo.reserve = WEAPONS.smg.maxReserve;
   state.activeWeapon = 'smg';
   state.isReloading = false;
   state.reloadTimer = 0;
@@ -571,12 +526,11 @@ export function tryUnlockPier(state: GameState): 'unlocked' | 'already' | 'insuf
   return 'unlocked';
 }
 
-export type ArmoryWeaponId = 'rifle' | 'shotgun' | 'sniper' | 'cutlass_carbine';
+export type ArmoryWeaponId = 'rifle' | 'shotgun' | 'sniper';
 
 export function getArmoryWeaponCost(weaponId: ArmoryWeaponId): number {
   if (weaponId === 'rifle') return CONFIG.RIFLE_BUY_COST;
   if (weaponId === 'shotgun') return CONFIG.SHOTGUN_BUY_COST;
-  if (weaponId === 'cutlass_carbine') return CONFIG.CARBINE_BUY_COST;
   return CONFIG.SNIPER_BUY_COST;
 }
 
@@ -590,40 +544,18 @@ export function tryBuyArmoryWeapon(
 
   state.doubloons -= cost;
   state.ownedWeapons.push(weaponId);
-  if (state.activeWeapon !== weaponId) state.lastWeapon = state.activeWeapon;
   state.activeWeapon = weaponId;
-  const spec = getEffectiveWeaponSpec(weaponId, state.papWeapons[weaponId]);
-  state.weaponAmmo[weaponId].mag = spec.magSize;
-  state.weaponAmmo[weaponId].reserve = spec.maxReserve;
+  state.weaponAmmo[weaponId].mag = WEAPONS[weaponId].magSize;
+  state.weaponAmmo[weaponId].reserve = WEAPONS[weaponId].maxReserve;
   state.isReloading = false;
   state.reloadTimer = 0;
   return 'bought';
 }
 
-export function tryPackAPunchWeapon(
-  state: GameState
-): 'upgraded' | 'already' | 'locked' | 'insufficient' {
-  if (!state.pierUnlocked) return 'locked';
-  const id = state.activeWeapon;
-  if (state.papWeapons[id]) return 'already';
-  if (state.doubloons < CONFIG.PAP_COST) return 'insufficient';
-
-  state.doubloons -= CONFIG.PAP_COST;
-  state.papWeapons[id] = true;
-  const papSpec = PAP_WEAPONS[id];
-  state.weaponAmmo[id].mag = papSpec.magSize;
-  state.weaponAmmo[id].reserve = papSpec.maxReserve;
-  state.isReloading = false;
-  state.reloadTimer = 0;
-  state.reloadDuration = 0;
-  state.reloadSeated = false;
-  return 'upgraded';
-}
-
 export function hasAnyWeaponNeedingAmmo(state: GameState): boolean {
   for (let i = 0; i < state.ownedWeapons.length; i++) {
     const id = state.ownedWeapons[i];
-    const spec = getEffectiveWeaponSpec(id, state.papWeapons[id]);
+    const spec = WEAPONS[id];
     const ammo = state.weaponAmmo[id];
     if (ammo.mag < spec.magSize) return true;
     if (spec.maxReserve >= 0 && ammo.reserve < spec.maxReserve) return true;
@@ -638,7 +570,7 @@ export function tryBuyAmmoBox(state: GameState): 'refilled' | 'full' | 'insuffic
   state.doubloons -= CONFIG.AMMO_BOX_COST;
   for (let i = 0; i < state.ownedWeapons.length; i++) {
     const id = state.ownedWeapons[i];
-    const spec = getEffectiveWeaponSpec(id, state.papWeapons[id]);
+    const spec = WEAPONS[id];
     state.weaponAmmo[id].mag = spec.magSize;
     state.weaponAmmo[id].reserve = spec.maxReserve;
   }
@@ -736,12 +668,11 @@ export function tryTakeMysteryBoxWeapon(
 ): 'taken' | 'refilled' | 'not_ready' {
   if (state.mysteryBox.state !== 'ready') return 'not_ready';
   const weaponId = state.mysteryBox.rolledWeaponId;
-  const spec = getEffectiveWeaponSpec(weaponId, state.papWeapons[weaponId]);
+  const spec = WEAPONS[weaponId];
   const alreadyOwned = state.ownedWeapons.includes(weaponId);
   if (!alreadyOwned) {
     state.ownedWeapons.push(weaponId);
   }
-  if (state.activeWeapon !== weaponId) state.lastWeapon = state.activeWeapon;
   state.activeWeapon = weaponId;
   state.weaponAmmo[weaponId].mag = spec.magSize;
   state.weaponAmmo[weaponId].reserve = spec.maxReserve;
@@ -1090,12 +1021,9 @@ export function buildHudSnapshot(
   isSprinting = false,
   gamepadAdsMode: 'hold' | 'toggle' = 'hold',
   gamepadCrouchMode: 'toggle' | 'hold' = 'toggle',
-  gamepadAdsSensScale = 0.65,
-  pierGateDistM = 0,
-  pierGateBearingDeg = 0
+  gamepadAdsSensScale = 0.65
 ): HudSnapshot {
-  const isPaP = Boolean(state.papWeapons[state.activeWeapon]);
-  const spec = getEffectiveWeaponSpec(state.activeWeapon, isPaP);
+  const spec = WEAPONS[state.activeWeapon];
   const activeReloadDur = state.reloadDuration > 0 ? state.reloadDuration : spec.reloadTimeS;
   const reloadProgress =
     state.isReloading && activeReloadDur > 0
@@ -1103,7 +1031,6 @@ export function buildHudSnapshot(
       : 0;
   const reloadStep = Math.round(reloadProgress * 20) / 20;
   const damageStep = Math.round(state.damageFlash * 10) / 10;
-  const pierGateHintVisible = !state.pierUnlocked && state.doubloons >= CONFIG.PIER_GATE_COST;
 
   return {
     phase: state.phase,
@@ -1130,9 +1057,6 @@ export function buildHudSnapshot(
       raygun: { ...state.weaponAmmo.raygun },
       lavalauncher: { ...state.weaponAmmo.lavalauncher },
       chaingun: { ...state.weaponAmmo.chaingun },
-      cutlass_carbine: { ...state.weaponAmmo.cutlass_carbine },
-      trench_auto: { ...state.weaponAmmo.trench_auto },
-      harpoon_rail: { ...state.weaponAmmo.harpoon_rail },
     },
     isReloading: state.isReloading,
     reloadProgress: reloadStep,
@@ -1143,12 +1067,7 @@ export function buildHudSnapshot(
     interactItemName,
     interactCost,
     interactAffordable,
-    waveBanner:
-      state.waveBannerTimer > 0
-        ? state.isCursedTideWave
-          ? `CURSED TIDE — WAVE ${state.wave}`
-          : `HIGH TIDE — WAVE ${state.wave}`
-        : null,
+    waveBanner: state.waveBannerTimer > 0 ? `HIGH TIDE — WAVE ${state.wave}` : null,
     hitmarkerKind: state.hitmarkerTimer > 0 ? state.hitmarkerKind : 'none',
     muted: state.muted,
     perfVisible: state.perfVisible,
@@ -1194,15 +1113,6 @@ export function buildHudSnapshot(
     instaKillTimeLeft: Math.ceil(state.instaKillTimer),
     powerUpBanner: state.powerUpBannerTimer > 0 ? state.powerUpBannerText : null,
     streakBadge: state.streakBadgeTimer > 0 ? state.streakBadgeText : null,
-    ownedPerks: { ...state.ownedPerks },
-    activeWeaponIsPaP: isPaP,
-    activeWeaponName: isPaP ? PAP_NAMES[state.activeWeapon] : spec.name,
-    activeWeaponMagSize: spec.magSize,
-    reloadCancelRatio: spec.reloadCancelRatio,
-    isCursedTideWave: state.isCursedTideWave,
-    pierGateHintVisible,
-    pierGateDistM: Math.round(pierGateDistM),
-    pierGateBearingDeg: Math.round(pierGateBearingDeg / 5) * 5,
   };
 }
 
@@ -1273,28 +1183,8 @@ export function hudSnapshotsEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.doublePointsTimeLeft === b.doublePointsTimeLeft &&
     a.instaKillTimeLeft === b.instaKillTimeLeft &&
     a.powerUpBanner === b.powerUpBanner &&
-    a.streakBadge === b.streakBadge &&
-    a.ownedPerks.juggernog === b.ownedPerks.juggernog &&
-    a.ownedPerks.speed_cola === b.ownedPerks.speed_cola &&
-    a.ownedPerks.double_tap === b.ownedPerks.double_tap &&
-    a.ownedPerks.stamin_up === b.ownedPerks.stamin_up &&
-    a.ownedPerks.quick_revive === b.ownedPerks.quick_revive &&
-    a.activeWeaponIsPaP === b.activeWeaponIsPaP &&
-    a.activeWeaponName === b.activeWeaponName &&
-    a.activeWeaponMagSize === b.activeWeaponMagSize &&
-    a.reloadCancelRatio === b.reloadCancelRatio &&
-    a.isCursedTideWave === b.isCursedTideWave &&
-    a.pierGateHintVisible === b.pierGateHintVisible &&
-    a.pierGateDistM === b.pierGateDistM &&
-    a.pierGateBearingDeg === b.pierGateBearingDeg
+    a.streakBadge === b.streakBadge
   );
-}
-
-export const DESKTOP_MOUSE_MAX_DELTA = 120;
-export const DESKTOP_PITCH_LIMIT_RAD = 1.35;
-
-export function clampLookPitch(pitch: number, limit = DESKTOP_PITCH_LIMIT_RAD): number {
-  return Math.max(-limit, Math.min(limit, pitch));
 }
 
 export interface MousePointerTrackState {
@@ -1323,9 +1213,9 @@ export function resolveInitialControlMode(
 }
 
 /**
- * Computes clamped camera-look deltas for both Pointer Lock and unlocked/drag mouse
- * tracking, rejecting sudden spike deltas (> maxJump, default 120px) to eliminate
- * 180-degree camera snaps on lock or alt-tab.
+ * Computes clamped camera-look deltas for both Pointer Lock and unlocked free mouse-pointer
+ * tracking (no left-click hold required), writing into an optional reusable output object
+ * so mousemove stays zero-allocation in gameplay.
  */
 export function computeDesktopMouseAimDelta(
   tracker: MousePointerTrackState,
@@ -1334,19 +1224,14 @@ export function computeDesktopMouseAimDelta(
   movementY: number,
   clientX: number,
   clientY: number,
-  maxStep = DESKTOP_MOUSE_MAX_DELTA,
-  maxJump = DESKTOP_MOUSE_MAX_DELTA,
+  maxStep = 80,
+  maxJump = 220,
   out: MouseAimDeltaResult = { dx: 0, dy: 0, applied: false }
 ): MouseAimDeltaResult {
   if (isPointerLocked) {
     tracker.lastClientX = null;
     tracker.lastClientY = null;
-    if (
-      !Number.isFinite(movementX) ||
-      !Number.isFinite(movementY) ||
-      Math.abs(movementX) > maxJump ||
-      Math.abs(movementY) > maxJump
-    ) {
+    if (Math.abs(movementX) > maxJump || Math.abs(movementY) > maxJump) {
       out.dx = 0;
       out.dy = 0;
       out.applied = false;
@@ -1365,8 +1250,6 @@ export function computeDesktopMouseAimDelta(
 
   if (prevX === null || prevY === null) {
     if (
-      Number.isFinite(movementX) &&
-      Number.isFinite(movementY) &&
       (movementX !== 0 || movementY !== 0) &&
       Math.abs(movementX) <= maxStep &&
       Math.abs(movementY) <= maxStep
@@ -1384,12 +1267,7 @@ export function computeDesktopMouseAimDelta(
 
   const rawDx = clientX - prevX;
   const rawDy = clientY - prevY;
-  if (
-    !Number.isFinite(rawDx) ||
-    !Number.isFinite(rawDy) ||
-    Math.abs(rawDx) > maxJump ||
-    Math.abs(rawDy) > maxJump
-  ) {
+  if (Math.abs(rawDx) > maxJump || Math.abs(rawDy) > maxJump) {
     out.dx = 0;
     out.dy = 0;
     out.applied = false;

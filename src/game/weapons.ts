@@ -2,15 +2,12 @@ export type WeaponId =
   | 'flintlock'
   | 'smg'
   | 'rifle'
-  | 'cutlass_carbine'
   | 'shotgun'
-  | 'trench_auto'
   | 'lmg'
   | 'sniper'
   | 'raygun'
   | 'lavalauncher'
-  | 'chaingun'
-  | 'harpoon_rail';
+  | 'chaingun';
 
 export type FireMode = 'semi' | 'burst' | 'auto' | 'pump' | 'bolt';
 export type ProjectileType = 'hitscan' | 'ballistic';
@@ -152,29 +149,23 @@ export const ALL_WEAPONS: readonly WeaponId[] = [
   'flintlock',
   'smg',
   'rifle',
-  'cutlass_carbine',
   'shotgun',
-  'trench_auto',
   'lmg',
   'sniper',
   'raygun',
   'lavalauncher',
   'chaingun',
-  'harpoon_rail',
 ];
 
 export const MYSTERY_BOX_POOL: readonly WeaponId[] = [
   'smg',
   'rifle',
-  'cutlass_carbine',
   'shotgun',
-  'trench_auto',
   'lmg',
   'sniper',
   'raygun',
   'lavalauncher',
   'chaingun',
-  'harpoon_rail',
 ];
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
@@ -200,7 +191,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     maxReserve: -1, // infinite starter reserve
     reloadTimeS: 1.15,
     reloadEmptyTimeS: 1.38,
-    reloadCancelRatio: 0.56,
+    reloadCancelRatio: 0.64,
     pelletCount: 1,
     hipSpreadDeg: 1.45,
     adsSpreadDeg: 0.14,
@@ -209,16 +200,16 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.85,
     maxBloomDeg: 4.4,
     bloomDecayDegPerSec: 8.5,
-    recoilPitchDeg: 2.35,
-    recoilYawRangeDeg: 0.52,
-    recoilKickZ: 0.058,
-    recoilRollDeg: 0.85,
-    recoilRecoveryRate: 16.5,
+    recoilPitchDeg: 2.1,
+    recoilYawRangeDeg: 0.55,
+    recoilKickZ: 0.052,
+    recoilRollDeg: 0.8,
+    recoilRecoveryRate: 15.5,
     adsFov: 56,
     adsTimeS: 0.16,
     adsSensitivityScale: 0.54,
     sprintToFireS: 0.11,
-    swapInTimeS: 0.16,
+    swapInTimeS: 0.22,
     swapOutTimeS: 0.18,
     projectileType: 'hitscan',
     tracerColor: 0xffd175,
@@ -263,11 +254,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.52,
     maxBloomDeg: 5.6,
     bloomDecayDegPerSec: 11.0,
-    recoilPitchDeg: 1.05,
-    recoilYawRangeDeg: 0.62,
+    recoilPitchDeg: 1.15,
+    recoilYawRangeDeg: 0.75,
     recoilKickZ: 0.028,
-    recoilRollDeg: 0.52,
-    recoilRecoveryRate: 16.0,
+    recoilRollDeg: 0.55,
+    recoilRecoveryRate: 14.5,
     adsFov: 54,
     adsTimeS: 0.18,
     adsSensitivityScale: 0.52,
@@ -318,11 +309,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.62,
     maxBloomDeg: 5.2,
     bloomDecayDegPerSec: 9.8,
-    recoilPitchDeg: 1.48,
-    recoilYawRangeDeg: 0.56,
+    recoilPitchDeg: 1.6,
+    recoilYawRangeDeg: 0.68,
     recoilKickZ: 0.038,
-    recoilRollDeg: 0.7,
-    recoilRecoveryRate: 14.5,
+    recoilRollDeg: 0.75,
+    recoilRecoveryRate: 13.0,
     adsFov: 48,
     adsTimeS: 0.22,
     adsSensitivityScale: 0.46,
@@ -340,61 +331,6 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     },
     fovPunch: 0.55,
     knockback: 1.0,
-  }),
-
-  cutlass_carbine: createWeaponSpec({
-    id: 'cutlass_carbine',
-    name: 'Boarding Burst Carbine',
-    shortName: 'CARBINE',
-    role: '3-Round Burst Carbine · Precision Holo Rail',
-    weaponClass: 'rifle',
-    fireMode: 'burst',
-    damage: 34,
-    headshotMult: 2.4,
-    limbMult: 0.75,
-    penetrationCount: 1,
-    penetrationFalloff: [1.0],
-    falloffStartM: 24,
-    falloffEndM: 52,
-    minDamageMult: 0.62,
-    range: 105,
-    rpm: 680,
-    burstCount: 3,
-    magSize: 33,
-    maxReserve: 231,
-    reloadTimeS: 1.5,
-    reloadEmptyTimeS: 1.85,
-    reloadCancelRatio: 0.65,
-    pelletCount: 1,
-    hipSpreadDeg: 1.85,
-    adsSpreadDeg: 0.16,
-    moveSpreadMult: 1.35,
-    jumpSpreadMult: 2.2,
-    bloomPerShotDeg: 0.42,
-    maxBloomDeg: 4.2,
-    bloomDecayDegPerSec: 11.5,
-    recoilPitchDeg: 1.08,
-    recoilYawRangeDeg: 0.38,
-    recoilKickZ: 0.036,
-    recoilRollDeg: 0.48,
-    recoilRecoveryRate: 15.8,
-    adsFov: 49,
-    adsTimeS: 0.19,
-    adsSensitivityScale: 0.48,
-    sprintToFireS: 0.16,
-    swapInTimeS: 0.27,
-    swapOutTimeS: 0.22,
-    projectileType: 'hitscan',
-    tracerColor: 0x9ef0ff,
-    attachmentSlots: {
-      optic: 'holo',
-      barrel: 'muzzle_brake',
-      mag: 'extended',
-      stock: 'skeleton',
-      foregrip: true,
-    },
-    fovPunch: 0.48,
-    knockback: 0.95,
   }),
 
   shotgun: createWeaponSpec({
@@ -428,11 +364,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 1.4,
     maxBloomDeg: 4.2,
     bloomDecayDegPerSec: 7.5,
-    recoilPitchDeg: 5.5,
+    recoilPitchDeg: 5.2,
     recoilYawRangeDeg: 1.6,
-    recoilKickZ: 0.12,
-    recoilRollDeg: 2.5,
-    recoilRecoveryRate: 11.2,
+    recoilKickZ: 0.115,
+    recoilRollDeg: 2.4,
+    recoilRecoveryRate: 10.5,
     adsFov: 58,
     adsTimeS: 0.22,
     adsSensitivityScale: 0.56,
@@ -449,61 +385,6 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     },
     knockback: 5.2,
     fovPunch: 3.4,
-  }),
-
-  trench_auto: createWeaponSpec({
-    id: 'trench_auto',
-    name: 'Bilge Auto-Shotgun',
-    shortName: 'AUTOSG',
-    role: 'Full-Auto 6-Pellet Drum Shotgun · Corridor Sweeper',
-    weaponClass: 'shotgun',
-    fireMode: 'auto',
-    damage: 19,
-    headshotMult: 1.75,
-    limbMult: 0.78,
-    penetrationCount: 0,
-    penetrationFalloff: [1.0],
-    falloffStartM: 5.5,
-    falloffEndM: 12.5,
-    minDamageMult: 0.22,
-    range: 28,
-    rpm: 220,
-    burstCount: 1,
-    magSize: 10,
-    maxReserve: 70,
-    reloadTimeS: 2.1,
-    reloadEmptyTimeS: 2.52,
-    reloadCancelRatio: 0.68,
-    pelletCount: 6,
-    hipSpreadDeg: 4.9,
-    adsSpreadDeg: 3.1,
-    moveSpreadMult: 1.22,
-    jumpSpreadMult: 1.7,
-    bloomPerShotDeg: 1.25,
-    maxBloomDeg: 5.4,
-    bloomDecayDegPerSec: 9.2,
-    recoilPitchDeg: 3.45,
-    recoilYawRangeDeg: 1.15,
-    recoilKickZ: 0.085,
-    recoilRollDeg: 1.65,
-    recoilRecoveryRate: 12.0,
-    adsFov: 56,
-    adsTimeS: 0.21,
-    adsSensitivityScale: 0.55,
-    sprintToFireS: 0.18,
-    swapInTimeS: 0.29,
-    swapOutTimeS: 0.24,
-    projectileType: 'hitscan',
-    tracerColor: 0xffaa55,
-    attachmentSlots: {
-      optic: 'iron',
-      barrel: 'standard',
-      mag: 'drum',
-      stock: 'heavy_polymer',
-      foregrip: true,
-    },
-    knockback: 3.8,
-    fovPunch: 2.2,
   }),
 
   lmg: createWeaponSpec({
@@ -537,11 +418,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 0.44,
     maxBloomDeg: 6.2,
     bloomDecayDegPerSec: 7.8,
-    recoilPitchDeg: 1.62,
-    recoilYawRangeDeg: 0.78,
+    recoilPitchDeg: 1.75,
+    recoilYawRangeDeg: 0.92,
     recoilKickZ: 0.044,
-    recoilRollDeg: 0.92,
-    recoilRecoveryRate: 12.6,
+    recoilRollDeg: 1.0,
+    recoilRecoveryRate: 11.2,
     adsFov: 44,
     adsTimeS: 0.32,
     adsSensitivityScale: 0.42,
@@ -592,19 +473,19 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     bloomPerShotDeg: 2.2,
     maxBloomDeg: 7.5,
     bloomDecayDegPerSec: 7.0,
-    recoilPitchDeg: 6.0,
-    recoilYawRangeDeg: 1.1,
-    recoilKickZ: 0.138,
-    recoilRollDeg: 2.7,
-    recoilRecoveryRate: 9.8,
+    recoilPitchDeg: 5.8,
+    recoilYawRangeDeg: 1.2,
+    recoilKickZ: 0.135,
+    recoilRollDeg: 2.6,
+    recoilRecoveryRate: 9.2,
     adsFov: 24,
-    adsTimeS: 0.23,
+    adsTimeS: 0.28,
     adsSensitivityScale: 0.28,
     sprintToFireS: 0.28,
     swapInTimeS: 0.38,
     swapOutTimeS: 0.3,
     hasScopeOverlay: true,
-    boltCycleTimeS: 0.78,
+    boltCycleTimeS: 0.88,
     projectileType: 'ballistic',
     projectileSpeed: 240,
     projectileDrop: 2.4,
@@ -789,77 +670,18 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     fovPunch: 0.32,
     knockback: 0.85,
   }),
-
-  harpoon_rail: createWeaponSpec({
-    id: 'harpoon_rail',
-    name: 'Abyssal Harpoon Gun',
-    shortName: 'HARPOON',
-    role: 'Ballistic Rail Harpoon · 4-Target Collateral Pierce',
-    weaponClass: 'wonder',
-    fireMode: 'semi',
-    damage: 185,
-    headshotMult: 2.8,
-    limbMult: 0.85,
-    penetrationCount: 4,
-    penetrationFalloff: [1.0, 0.9, 0.8, 0.65],
-    falloffStartM: 42,
-    falloffEndM: 95,
-    minDamageMult: 0.78,
-    range: 130,
-    rpm: 72,
-    burstCount: 1,
-    magSize: 4,
-    maxReserve: 28,
-    reloadTimeS: 1.9,
-    reloadEmptyTimeS: 2.28,
-    reloadCancelRatio: 0.68,
-    pelletCount: 1,
-    hipSpreadDeg: 2.6,
-    adsSpreadDeg: 0.08,
-    moveSpreadMult: 1.45,
-    jumpSpreadMult: 2.3,
-    bloomPerShotDeg: 1.6,
-    maxBloomDeg: 5.0,
-    bloomDecayDegPerSec: 8.5,
-    recoilPitchDeg: 4.1,
-    recoilYawRangeDeg: 0.85,
-    recoilKickZ: 0.11,
-    recoilRollDeg: 1.65,
-    recoilRecoveryRate: 10.2,
-    adsFov: 40,
-    adsTimeS: 0.22,
-    adsSensitivityScale: 0.42,
-    sprintToFireS: 0.22,
-    swapInTimeS: 0.33,
-    swapOutTimeS: 0.27,
-    projectileType: 'ballistic',
-    projectileSpeed: 135,
-    projectileDrop: 1.2,
-    tracerColor: 0x38f9d7,
-    attachmentSlots: {
-      optic: 'acog',
-      barrel: 'heavy_fluted',
-      mag: 'energy_cell',
-      stock: 'marksman',
-    },
-    knockback: 6.5,
-    fovPunch: 2.8,
-  }),
 };
 
-export const PAP_NAMES: Record<WeaponId, string> = {
+const PAP_NAMES: Record<WeaponId, string> = {
   flintlock: 'Blackbeard’s Revenge',
   smg: 'Tempest Shredder X',
   rifle: 'Krakenbane Carbine',
-  cutlass_carbine: "Kraken's Triple Fang",
   shotgun: 'Davy’s Broadside',
-  trench_auto: 'Maelstrom Sweeper',
   lmg: 'Leviathan Rainmaker',
   sniper: 'Abyssal Rail-Kraken',
   raygun: 'Porter’s X2 Aether Ray',
   lavalauncher: 'Vesuvius Cataclysm',
   chaingun: 'Galleon Sweeper MK-II',
-  harpoon_rail: 'Leviathan Skewer',
 };
 
 /**
@@ -896,29 +718,6 @@ export function getPackAPunchedSpec(baseSpec: WeaponSpec): WeaponSpec {
     tracerColor: 0xe040fb,
     isPackAPunched: true,
   });
-}
-
-/**
- * Precomputed zero-GC lookup table of Pack-a-Punched WeaponSpecs.
- * Base specs in WEAPONS are never mutated.
- */
-export const PAP_WEAPONS: Record<WeaponId, WeaponSpec> = {
-  flintlock: getPackAPunchedSpec(WEAPONS.flintlock),
-  smg: getPackAPunchedSpec(WEAPONS.smg),
-  rifle: getPackAPunchedSpec(WEAPONS.rifle),
-  cutlass_carbine: getPackAPunchedSpec(WEAPONS.cutlass_carbine),
-  shotgun: getPackAPunchedSpec(WEAPONS.shotgun),
-  trench_auto: getPackAPunchedSpec(WEAPONS.trench_auto),
-  lmg: getPackAPunchedSpec(WEAPONS.lmg),
-  sniper: getPackAPunchedSpec(WEAPONS.sniper),
-  raygun: getPackAPunchedSpec(WEAPONS.raygun),
-  lavalauncher: getPackAPunchedSpec(WEAPONS.lavalauncher),
-  chaingun: getPackAPunchedSpec(WEAPONS.chaingun),
-  harpoon_rail: getPackAPunchedSpec(WEAPONS.harpoon_rail),
-};
-
-export function getEffectiveWeaponSpec(id: WeaponId, isPackAPunched?: boolean): WeaponSpec {
-  return isPackAPunched ? PAP_WEAPONS[id] : WEAPONS[id];
 }
 
 /**
@@ -1085,73 +884,3 @@ export function stepHoldBreath(
   return _breathStepOut;
 }
 
-/**
- * Returns true when firing/swapping onto an empty magazine should trigger smart auto-reload.
- */
-export function shouldAutoReloadWeapon(
-  mag: number,
-  reserve: number,
-  isReloading: boolean
-): boolean {
-  return !isReloading && mag <= 0 && reserve !== 0;
-}
-
-/**
- * Resolves tap-swap target: prefers `lastWeapon` if still owned and distinct,
- * otherwise cycles forward to the next owned weapon.
- */
-export function resolveLastWeaponSwapTarget(
-  activeWeapon: WeaponId,
-  lastWeapon: WeaponId | null,
-  ownedWeapons: readonly WeaponId[]
-): WeaponId | null {
-  if (ownedWeapons.length <= 1) return null;
-  if (lastWeapon && lastWeapon !== activeWeapon && ownedWeapons.includes(lastWeapon)) {
-    return lastWeapon;
-  }
-  const idx = ownedWeapons.indexOf(activeWeapon);
-  const nextIdx = idx < 0 ? 0 : (idx + 1) % ownedWeapons.length;
-  const candidate = ownedWeapons[nextIdx];
-  return candidate !== activeWeapon ? candidate : null;
-}
-
-export interface WeaponRecoilImpulse {
-  pitchVelRad: number;
-  yawVelRad: number;
-  rollVelRad: number;
-  kickZ: number;
-}
-
-/**
- * Computes zero-GC class-aware camera recoil impulse with ADS damping and sustained fire heat.
- */
-export function computeWeaponRecoilImpulse(
-  spec: WeaponSpec,
-  adsAlpha: number,
-  sustainedHeat: number,
-  yawRollRand = Math.random(),
-  rollDirRand = Math.random(),
-  out: WeaponRecoilImpulse = { pitchVelRad: 0, yawVelRad: 0, rollVelRad: 0, kickZ: 0 }
-): WeaponRecoilImpulse {
-  const clampedAds = adsAlpha < 0 ? 0 : adsAlpha > 1 ? 1 : adsAlpha;
-  const clampedHeat = sustainedHeat < 0 ? 0 : sustainedHeat > 1 ? 1 : sustainedHeat;
-  const adsRecoilScale = 1 - clampedAds * 0.44;
-  const heatScale = 1 + clampedHeat * 0.28;
-  const isHeavyPunch =
-    spec.weaponClass === 'shotgun' ||
-    spec.weaponClass === 'sniper' ||
-    spec.weaponClass === 'pistol';
-  const pitchSnapMult = isHeavyPunch ? 11.4 : 10.2;
-
-  const pitchKickRad = spec.recoilPitchDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
-  const yawKickRad =
-    (yawRollRand - 0.5) * 2 * spec.recoilYawRangeDeg * DEG_TO_RAD * adsRecoilScale * heatScale;
-  const rollKickRad =
-    (rollDirRand < 0.5 ? -1 : 1) * spec.recoilRollDeg * DEG_TO_RAD * adsRecoilScale;
-
-  out.pitchVelRad = pitchKickRad * pitchSnapMult;
-  out.yawVelRad = yawKickRad * 9.0;
-  out.rollVelRad = rollKickRad * 11.5;
-  out.kickZ = spec.recoilKickZ * adsRecoilScale;
-  return out;
-}

@@ -2,11 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ROMBIE_AI_CONFIG,
-  canCommitZombieMeleeLunge,
-  computeCrowdSeparationAndFlank,
   findValidUnstuckPosition,
-  getArchetypeAttackTiming,
-  getArchetypeSeparationRadius,
   isValidUnstuckSpot,
   stepRombieUnstuckState,
 } from './ai';
@@ -166,39 +162,3 @@ test('Unstuck spot validator rejects player proximity, Armory envelope, obstacle
       out.z <= CONFIG.COURTYARD_BOUNDS.maxZ
   );
 });
-
-test('AI separation uses archetype radii, forward tangent sliding, and dynamic flank splitting', () => {
-  assert.equal(ROMBIE_AI_CONFIG.separationRadius, 1.35);
-  assert.equal(ROMBIE_AI_CONFIG.separationWeight, 2.2);
-  assert.ok(getArchetypeSeparationRadius('quartermaster') > getArchetypeSeparationRadius('deckhand'));
-  assert.ok(getArchetypeSeparationRadius('deckhand') > getArchetypeSeparationRadius('cutthroat'));
-
-  const crowd = [
-    { index: 0, active: true, isDying: false, archetype: 'deckhand' as const, x: 0, z: 10, flankSign: 1 },
-    { index: 1, active: true, isDying: false, archetype: 'deckhand' as const, x: 0, z: 9.2, flankSign: 1 },
-    { index: 2, active: true, isDying: false, archetype: 'quartermaster' as const, x: 0.2, z: 9.6, flankSign: 1 },
-  ];
-  const out = { sepX: 0, sepZ: 0, shouldFlipFlank: false };
-  computeCrowdSeparationAndFlank(2, crowd, 0, -1, 0, 0, out);
-  assert.equal(out.shouldFlipFlank, true);
-  assert.ok(Math.abs(out.sepX) > 0.1, 'tangent slide should fan zombie laterally');
-});
-
-test('canCommitZombieMeleeLunge blocks attacks through intact Armory walls or closed doors and varies cadence by archetype', () => {
-  const doors = createInitialArmoryDoors();
-  // Exterior zombie at South Armory wall (z=7.4) vs player inside Armory (z=6.1) -> blocked by wall
-  assert.equal(canCommitZombieMeleeLunge(2.5, 7.4, 2.5, 6.1, doors, false), false);
-  // Same-room melee -> allowed
-  assert.equal(canCommitZombieMeleeLunge(2.5, 4.0, 2.5, 5.2, doors, false), true);
-  // Closed West door (x=-9.775, z=3.0) -> blocked
-  assert.equal(canCommitZombieMeleeLunge(-10.4, 3.0, -9.1, 3.0, doors, false), false);
-
-  const cut = getArchetypeAttackTiming('cutthroat', false, { windup: 0, lunge: 0, recover: 0 });
-  const deck = getArchetypeAttackTiming('deckhand', false, { windup: 0, lunge: 0, recover: 0 });
-  const qm = getArchetypeAttackTiming('quartermaster', false, { windup: 0, lunge: 0, recover: 0 });
-  assert.ok(cut.windup < deck.windup && deck.windup < qm.windup);
-  assert.ok(cut.recover < deck.recover && deck.recover < qm.recover);
-  const tideCut = getArchetypeAttackTiming('cutthroat', true, { windup: 0, lunge: 0, recover: 0 });
-  assert.ok(tideCut.windup < cut.windup);
-});
-

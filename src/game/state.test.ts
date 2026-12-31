@@ -37,13 +37,11 @@ import {
   tryConsumeClaymore,
   tryConsumeGrenade,
   tryOpenArmoryDoor,
-  tryPackAPunchWeapon,
   trySpinMysteryBox,
   tryTakeMysteryBoxWeapon,
   tryUnlockPier,
 } from './state';
-import { CONFIG, getEffectiveWeaponSpec, MYSTERY_BOX_POOL, WEAPONS } from './config';
-import { tryBuyPerk } from './perks';
+import { CONFIG, MYSTERY_BOX_POOL, WEAPONS } from './config';
 
 test('headshot damage applies 2.5x multiplier and rewards match spec', () => {
   assert.equal(calculateShotDamage(38, false), 38);
@@ -524,87 +522,5 @@ test('computeDesktopMouseAimDelta tracks unlocked pointer moves without click-ho
   assert.equal(tracker.lastClientX, null);
   assert.equal(tracker.lastClientY, null);
 });
-
-test('Speed Cola scales reload duration by 0.65x and Quick Revive triggers Second Wind on lethal hit', () => {
-  const state = createInitialGameState();
-  state.phase = 'playing';
-  awardDoubloons(state, 5000);
-  assert.equal(tryBuyPerk(state, 'speed_cola'), 'bought');
-  assert.equal(tryBuyPerk(state, 'quick_revive'), 'bought');
-
-  // Speed Cola reduces reload duration by 0.65x
-  state.weaponAmmo.flintlock.mag = 2;
-  assert.equal(startWeaponReload(state), true);
-  assert.ok(
-    Math.abs(state.reloadDuration - WEAPONS.flintlock.reloadTimeS * 0.65) < 1e-4,
-    `expected 0.65x reload duration, got ${state.reloadDuration}`
-  );
-
-  // Quick Revive Second Wind triggers on lethal damage: consumes perk, restores 60% HP, grants 1.5s invuln
-  assert.equal(applyDamageToPlayer(state, 150), false);
-  assert.equal(state.phase, 'playing');
-  assert.equal(state.ownedPerks.quick_revive, false);
-  assert.equal(state.hp, Math.round(state.maxHp * 0.6));
-  assert.equal(state.quickReviveInvulnTimer, 1.5);
-  assert.equal(state.powerUpBannerText, 'SECOND WIND!');
-
-  // Damage during invulnerability window is ignored
-  assert.equal(applyDamageToPlayer(state, 999), false);
-  assert.equal(state.hp, Math.round(state.maxHp * 0.6));
-
-  // Once invulnerability expires, lethal hit causes gameover cleanly
-  state.quickReviveInvulnTimer = 0;
-  assert.equal(applyDamageToPlayer(state, 999), true);
-  assert.equal(state.phase, 'gameover');
-});
-
-test('Pack-a-Punch upgrades active weapon on unlocked Pier, refills to PaP cap, and scales ammo box refill', () => {
-  const state = createInitialGameState();
-  state.phase = 'playing';
-  awardDoubloons(state, 10000);
-  assert.equal(tryBuyArmoryWeapon(state, 'cutlass_carbine'), 'bought');
-  assert.equal(state.activeWeapon, 'cutlass_carbine');
-  assert.equal(state.lastWeapon, 'flintlock');
-
-  // Locked until Pier is opened
-  assert.equal(tryPackAPunchWeapon(state), 'locked');
-  assert.equal(tryUnlockPier(state), 'unlocked');
-
-  // Insufficient funds rejected
-  state.doubloons = CONFIG.PAP_COST - 1;
-  assert.equal(tryPackAPunchWeapon(state), 'insufficient');
-
-  // Upgrade succeeds at 5,000 D and sets mag/reserve to PaP spec
-  state.doubloons = CONFIG.PAP_COST + 500;
-  assert.equal(tryPackAPunchWeapon(state), 'upgraded');
-  assert.equal(state.doubloons, 500);
-  assert.equal(state.papWeapons.cutlass_carbine, true);
-  const papSpec = getEffectiveWeaponSpec('cutlass_carbine', true);
-  assert.equal(state.weaponAmmo.cutlass_carbine.mag, papSpec.magSize);
-  assert.equal(state.weaponAmmo.cutlass_carbine.reserve, papSpec.maxReserve);
-  assert.equal(tryPackAPunchWeapon(state), 'already');
-
-  // Ammo box refills PaP weapon to its upgraded magazine & reserve cap
-  state.weaponAmmo.cutlass_carbine.mag = 3;
-  state.weaponAmmo.cutlass_carbine.reserve = 10;
-  assert.equal(tryBuyAmmoBox(state), 'refilled');
-  assert.equal(state.weaponAmmo.cutlass_carbine.mag, papSpec.magSize);
-  assert.equal(state.weaponAmmo.cutlass_carbine.reserve, papSpec.maxReserve);
-});
-
-test('Cursed Tide triggers every 5th wave with faster spawns and elevated sprinter ratio', () => {
-  assert.equal(calculateWaveConfig(1).isCursedTide, false);
-  assert.equal(calculateWaveConfig(4).isCursedTide, false);
-  assert.equal(calculateWaveConfig(5).isCursedTide, true);
-  assert.equal(calculateWaveConfig(10).isCursedTide, true);
-
-  const w4 = calculateWaveConfig(4);
-  const w5 = calculateWaveConfig(5);
-  assert.equal(w4.isCursedTide, false);
-  assert.equal(w5.isCursedTide, true);
-  assert.ok(w5.spawnInterval < w4.spawnInterval);
-  assert.ok(w5.sprintChance > w4.sprintChance);
-});
-
 
 
